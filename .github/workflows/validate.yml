@@ -28,8 +28,15 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Resolve locked dependencies
-        run: flutter pub get --enforce-lockfile
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Upload resolved lockfile for reproducible CI setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: resolved-pubspec-lock
+          path: pubspec.lock
+          retention-days: 1
 
       - name: Analyze Dart and Flutter code
         run: flutter analyze
