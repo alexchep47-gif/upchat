@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
 
-/// Palette UpChat — style moderne avec accents colorés
+/// Palette UpChat : accents sarcelle et fonds bleu nuit.
 class AppColors {
-  static const Color primary = Color(0xFF2AABEE); // bleu Telegram accent
-  static const Color primaryDark = Color(0xFF229ED9);
-  // Bleu exclusivement : aucun vert dans la palette de l’interface.
-  static const Color accent = Color(0xFF2AABEE);
+  static const Color primary = Color(0xFF00695C);
+  static const Color primaryDark = Color(0xFF004D40);
+  static const Color accent = Color(0xFF00695C);
 
   // Bulles
-  static const Color bubbleMe = Color(0xFFDFF3FF);
-  static const Color bubbleMeDark = Color(0xFF2B5278);
+  static const Color bubbleMe = Color(0xFFD7F3EE);
+  static const Color bubbleMeDark = Color(0xFF245B54);
   static const Color bubbleOther = Color(0xFFFFFFFF);
   static const Color bubbleOtherDark = Color(0xFF182533);
 
@@ -27,7 +26,7 @@ class AppColors {
   static const Color textSecondaryDark = Color(0xFF7D8B99);
 
   static const Color online = primary;
-  static const Color unread = Color(0xFF2AABEE);
+  static const Color unread = primary;
   static const Color dividerLight = Color(0xFFE4E4E4);
   static const Color dividerDark = Color(0xFF242F3D);
   static const Color error = Color(0xFFE53935);
