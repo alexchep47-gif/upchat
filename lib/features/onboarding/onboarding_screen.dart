@@ -383,47 +383,6 @@ class _IntroPage extends StatelessWidget {
   }
 }
 
-class _FeatureChip extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final String label;
-
-  const _FeatureChip({
-    required this.icon,
-    required this.color,
-    required this.label,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF141C2E),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF243049)),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 22),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _OnboardingHeader extends StatelessWidget {
   final int page;
   const _OnboardingHeader({required this.page});
