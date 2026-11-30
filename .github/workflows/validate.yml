@@ -43,6 +43,13 @@ jobs:
       - name: Run tests
         run: flutter test
 
+      - name: Install required Android SDK components
+        run: |
+          SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager -perm -u+x | head -1)
+          if [ -z "$SDKMANAGER" ]; then echo "sdkmanager introuvable dans ${ANDROID_HOME}"; exit 1; fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358"
+
       - name: Verify Android release build
         run: flutter build apk --release --split-per-abi
 
