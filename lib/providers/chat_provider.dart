@@ -123,7 +123,7 @@ class ChatProvider extends ChangeNotifier {
 
   /// Routing hybride priorisé :
   /// 1. Nearby direct (meilleure latence, offline)
-  /// 2. Internet si le relais est prêt (comportement type WhatsApp)
+  /// 2. Internet si le relais est prêt.
   /// 3. Mesh en dernier recours (store-and-forward local)
   Future<void> sendTextMessage({
     required String conversationId,

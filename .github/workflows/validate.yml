@@ -1,0 +1,57 @@
+name: Validate Flutter app
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter:
+    name: Analyze, test, and build Android and web
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Java for Android builds
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.8'
+          channel: stable
+          cache: true
+
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze Dart and Flutter code
+        run: dart analyze
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Install required Android SDK components
+        run: |
+          SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager -perm -u+x | head -1)
+          if [ -z "$SDKMANAGER" ]; then echo "sdkmanager introuvable dans ${ANDROID_HOME}"; exit 1; fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358"
+
+      - name: Verify Android release build
+        run: flutter build apk --release --split-per-abi
+
+      - name: Verify GitHub Pages web build
+        run: flutter build web --release --base-href "/upchat/"

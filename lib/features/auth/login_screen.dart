@@ -342,7 +342,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final action = isGoogle ? _googleRecoveryAction : _recoveryAction;
     switch (action) {
       case AuthRecoveryAction.retry:
-        await _retryAction?.call();
+        await (isGoogle ? _googleRetryAction : _retryAction)?.call();
         break;
       case AuthRecoveryAction.useEmail:
       case AuthRecoveryAction.signIn:
@@ -425,7 +425,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ClipRRect(
                             borderRadius: BorderRadius.circular(22),
                             child: Image.asset(
-                              'assets/upchat_u_icon.png',
+                              'assets/upchat_mark.png',
                               width: 92,
                               height: 92,
                             ),

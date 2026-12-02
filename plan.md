@@ -12,7 +12,7 @@ Réparer l’application Flutter et son relais de signalisation existant, produi
 ## Design
 Trois directions considérées : Telegram calme et fonctionnel (0,06), WhatsApp chaleureux et dense (0,07), verre néon futuriste (0,04). Choix : **Telegram calme et fonctionnel**.
 
-Le système utilise une signature bleu UpChat (`#2AABEE`) avec surfaces bleues-grisées, contrastes accessibles, rayons modérés et hiérarchie nette. Les écrans privilégient les listes à sections, les actions directes et des transitions courtes. Le logo conserve le U propriétaire d’UpChat dans une pastille bleue, sans emoji système. La voix est directe et rassurante : « Discute sans réseau. » et « Tes messages restent à portée de ton appareil. »
+Le système utilise une signature bleu UpChat (`#2AABEE`) avec surfaces bleues-grisées, contrastes accessibles, rayons modérés et hiérarchie nette. Les écrans privilégient les listes à sections, les actions directes et des transitions courtes. Le logo UpChat associe une bulle de discussion marine à une flèche ascendante bleue, sans emoji système. La voix est directe et rassurante : « Discute sans réseau. » et « Tes messages restent à portée de ton appareil. »
 
 ## Modules à modifier
 - `lib/core/routes` : supprimer les chemins ambigus et fournir un écran Appareils connectés.

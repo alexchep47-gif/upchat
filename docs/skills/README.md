@@ -15,5 +15,6 @@
 
 ## Note
 
-- **Pas de `appleskills.md`** trouvé sur GitHub ; équivalent = skills `apple-hig` / `ios-hig-design`.
+- `appleskills.md` à la racine contient le guide plateforme iOS ainsi que les exigences **Apple Apparence + Mouvement** reprises du markdown fourni : HIG adaptées à Flutter, critères mesurables et checklist. Ce guide n'affirme pas que les deux skills Claude originaux ont été installés ; il documente leurs exigences applicables à UpChat.
+- La synthèse upstream [apple-hig-upstream-summary.md](./references/apple-hig-upstream-summary.md) est une référence secondaire et ne remplace pas les exigences du markdown utilisateur.
 - Le skill bot Telegram **n'est pas** un guide pour cloner le client Telegram mobile ; UpChat s'en inspire pour la **méthode** (besoins → écrans) et pour le **calme fonctionnel** décidé dans `plan.md`.

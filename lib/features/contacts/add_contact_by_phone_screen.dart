@@ -31,7 +31,7 @@ class _AddContactByPhoneScreenState extends State<AddContactByPhoneScreen> {
   UserModel? _foundUser;
 
   String get _normalized => StorageService.normalizePhone(_phoneController.text);
-  bool get _validPhone => _normalized.isNotEmpty;
+  bool get _validPhone => StorageService.isValidPhoneNumber(_phoneController.text);
 
   @override
   void initState() {
@@ -137,30 +137,6 @@ class _AddContactByPhoneScreenState extends State<AddContactByPhoneScreen> {
     });
   }
 
-  Future<void> _continueOffline() async {
-    if (!_validPhone) return;
-    final name = _nameController.text.trim().isEmpty
-        ? _normalized
-        : _nameController.text.trim();
-    final pending = UserModel(
-      id: 'pending_${_normalized.replaceAll('+', '')}',
-      name: name,
-      phoneNumber: _normalized,
-    );
-    await _directory.upsert(pending);
-    if (!mounted) return;
-    final conv = context.read<ChatProvider>().getOrCreateConversation(
-      peerId: pending.id,
-      peerName: pending.name,
-    );
-    Navigator.pushReplacementNamed(context, AppRouter.chat, arguments: {
-      'conversationId': conv.id,
-      'peerName': pending.name,
-      'peerId': pending.id,
-      'pendingVerification': true,
-    });
-  }
-
   String _displayPhone(String phone) {
     if (!phone.startsWith('+237') || phone.length != 13) return phone;
     final d = phone.substring(4);
@@ -177,9 +153,13 @@ class _AddContactByPhoneScreenState extends State<AddContactByPhoneScreen> {
     final profile = context.watch<ProfileProvider>();
     final hasMyPhone = profile.phoneNumber?.isNotEmpty == true;
     final isNotFound = _technicalState == 'not_found';
-    final canRetry = _technicalState == 'network' ||
+    final canRetry = isNotFound ||
+        _technicalState == 'network' ||
+        _technicalState == 'http_network' ||
+        _technicalState == 'http_401' ||
+        _technicalState == 'http_408' ||
+        _technicalState == 'http_429' ||
         (_technicalState?.startsWith('http_5') ?? false);
-    final canContinue = canRetry;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Nouvelle discussion')),
@@ -259,13 +239,10 @@ class _AddContactByPhoneScreenState extends State<AddContactByPhoneScreen> {
             ],
             if (isNotFound) ...[
               const SizedBox(height: 8),
-              OutlinedButton.icon(onPressed: _startChat, icon: const Icon(Icons.refresh), label: const Text('Réessayer')),
-              const Text('Tu peux partager ton numéro par un autre moyen pour inviter ce contact.', style: TextStyle(color: Colors.grey)),
-            ],
-            if (canRetry) ...[
-              const SizedBox(height: 8),
-              OutlinedButton.icon(onPressed: _startChat, icon: const Icon(Icons.refresh), label: const Text('Réessayer')),
-              OutlinedButton.icon(onPressed: _continueOffline, icon: const Icon(Icons.offline_bolt), label: const Text('Continuer quand même')),
+              const Text(
+                'Tu peux partager ton numéro par un autre moyen pour inviter ce contact.',
+                style: TextStyle(color: Colors.grey),
+              ),
             ],
             const SizedBox(height: 20),
             SizedBox(
@@ -273,11 +250,16 @@ class _AddContactByPhoneScreenState extends State<AddContactByPhoneScreen> {
               child: ElevatedButton.icon(
                 onPressed: (!_validPhone || _loading || _foundUser != null || !hasMyPhone) ? null : _startChat,
                 icon: _loading ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.search),
-                label: Text(_loading ? 'Recherche…' : 'Rechercher le contact'),
+                label: Text(
+                  _loading
+                      ? 'Recherche…'
+                      : canRetry
+                      ? 'Relancer la recherche'
+                      : 'Rechercher le contact',
+                ),
                 style: ElevatedButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28))),
               ),
             ),
-            if (canContinue) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Le contact sera marqué « À vérifier » jusqu’au retour du service.', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600, fontSize: 12))),
           ],
         ),
       ),

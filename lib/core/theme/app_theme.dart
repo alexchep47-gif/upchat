@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'app_colors.dart';
 import 'app_glass.dart';
 
-/// Thèmes UpChat — bleu unique, barre système transparente, jetons de verre.
+/// Thèmes UpChat — accent sarcelle, barre système transparente, surfaces translucides.
 class AppTheme {
   static ThemeData get lightTheme => _build(
         brightness: Brightness.light,
@@ -159,7 +159,7 @@ class AppTheme {
           const ProgressIndicatorThemeData(color: AppColors.primary),
       textSelectionTheme: const TextSelectionThemeData(
         cursorColor: AppColors.primary,
-        selectionColor: Color(0x662AABEE),
+        selectionColor: Color(0x6600695C),
         selectionHandleColor: AppColors.primary,
       ),
       switchTheme: SwitchThemeData(

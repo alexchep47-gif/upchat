@@ -8,7 +8,6 @@ import '../../data/models/conversation_model.dart';
 import '../../data/services/storage_service.dart';
 import '../../providers/nearby_provider.dart';
 import '../../providers/chat_provider.dart';
-import '../../core/routes/app_router.dart';
 import '../../widgets/responsive_content.dart';
 
 /// Création d'un groupe offline

@@ -85,9 +85,11 @@ class ErrorMapper {
     if (error is PlatformException ||
         raw.contains('sign_in_failed') ||
         raw.contains('api_exception: 10')) {
-      return const UserFacingError(
+      return UserFacingError(
         message: 'Connexion Google indisponible pour le moment.',
-        action: AuthRecoveryAction.continueOffline,
+        action: isGoogle
+            ? AuthRecoveryAction.useEmail
+            : AuthRecoveryAction.continueOffline,
       );
     }
 
