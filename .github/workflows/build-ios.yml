@@ -77,7 +77,7 @@ jobs:
       - name: Dependencies + icons
         run: |
           flutter pub get
-          dart run flutter_launcher_icons || true
+          dart run flutter_launcher_icons
 
       - name: Build unsigned IPA (no-codesign) for Sideloadly
         env:

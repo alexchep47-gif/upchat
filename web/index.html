@@ -55,9 +55,7 @@
       z-index: 9999;
       display: grid;
       place-items: center;
-      background:
-        radial-gradient(circle at 50% 38%, rgba(42, 171, 238, .16), transparent 28%),
-        linear-gradient(145deg, #0b1118 0%, #111c25 52%, #17232b 100%);
+      background: #EEF6FC;
       opacity: 1;
       visibility: visible;
       transition: opacity .28s ease, visibility .28s ease;
@@ -71,30 +69,18 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 18px;
+      gap: 14px;
       transform: translateY(-5vh);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     .upchat-loading-logo {
-      width: 92px;
-      height: 92px;
-      padding: 13px;
-      box-sizing: border-box;
-      border-radius: 28px;
-      background: linear-gradient(145deg, #2aabee, #128c7e);
-      box-shadow: 0 18px 45px rgba(0, 0, 0, .32), 0 0 0 1px rgba(255, 255, 255, .12);
+      width: min(72vw, 250px);
+      height: auto;
       object-fit: contain;
     }
-    .upchat-loading-title {
-      color: #f7fbff;
-      font-size: 24px;
-      font-weight: 700;
-      letter-spacing: -.4px;
-    }
     .upchat-loading-subtitle {
-      margin-top: -10px;
-      color: rgba(230, 240, 248, .64);
-      font-size: 13px;
+      color: rgba(21, 22, 78, .72);
+      font-size: 14px;
     }
     .upchat-loading-dots { display: flex; gap: 7px; margin-top: 4px; }
     .upchat-loading-dots span {
@@ -115,8 +101,7 @@
 <body>
   <div id="upchat-loading" role="status" aria-label="Chargement d’UpChat">
     <div class="upchat-loading-card">
-      <img class="upchat-loading-logo" src="icons/upchat-32.png" alt="UpChat">
-      <div class="upchat-loading-title">UpChat</div>
+      <img class="upchat-loading-logo" src="icons/upchat-splash.png" alt="UpChat">
       <div class="upchat-loading-subtitle">Messagerie privée, partout</div>
       <div class="upchat-loading-dots" aria-hidden="true"><span></span><span></span><span></span></div>
     </div>

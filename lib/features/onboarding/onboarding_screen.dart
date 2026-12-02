@@ -393,14 +393,20 @@ class _OnboardingHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
       child: Row(
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: const BoxDecoration(
-              color: AppColors.primary,
-              shape: BoxShape.circle,
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.asset(
+              'assets/upchat_mark.png',
+              width: 42,
+              height: 42,
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) => Container(
+                width: 42,
+                height: 42,
+                color: AppColors.primary,
+                child: const Icon(Icons.forum_rounded, color: Colors.white),
+              ),
             ),
-            child: const Icon(Icons.forum_rounded, color: Colors.white),
           ),
           const SizedBox(width: 10),
           Expanded(
