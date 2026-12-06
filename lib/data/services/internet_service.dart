@@ -175,7 +175,7 @@ class InternetService {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         _isConnectedToSignaling = true;
         _onlinePeers[StorageService.userId] = DateTime.now();
-        debugPrint('InternetService: enregistré sur signalisation (phone=${phone ?? "-"})');
+        debugPrint('InternetService: session enregistrée sur le relais.');
       } else if (res.statusCode == 409) {
         // Numéro déjà pris par un autre userId
         debugPrint('InternetService: register 409 — numéro déjà associé à un autre compte');
@@ -184,11 +184,11 @@ class InternetService {
           'Ce numéro est déjà lié à un autre compte UpChat sur le serveur.',
         );
       } else {
-        debugPrint('InternetService: register HTTP ${res.statusCode} ${res.body}');
+        debugPrint('InternetService: register HTTP ${res.statusCode}.');
         _isConnectedToSignaling = false;
       }
     } catch (e) {
-      debugPrint('InternetService: erreur signalisation: $e');
+      debugPrint('InternetService: relais indisponible (${e.runtimeType}).');
       _isConnectedToSignaling = false;
       if (e is StateError) rethrow;
     }
@@ -289,8 +289,10 @@ class InternetService {
       _isOnline = true;
       _cancelReconnect();
       onConnectivityChanged?.call(true);
-      _startHeartbeat();
-      _startInboxPolling();
+      if (_enabled) {
+        _startHeartbeat();
+        _startInboxPolling();
+      }
       return true;
     }();
 
@@ -342,81 +344,154 @@ class InternetService {
     }
   }
 
-  /// Recherche un utilisateur par numéro (toutes variantes 6… / +237…).
+  /// Recherche un compte par numéro et ne fait confiance au cache que pour les
+  /// appels non stricts. La recherche stricte doit confirmer le compte côté relais.
   Future<UserModel?> lookupByPhone(
     String rawPhone, {
     bool requireRegisteredAccount = false,
   }) async {
-    final candidates = StorageService.phoneLookupCandidates(rawPhone);
-    if (candidates.isEmpty) return null;
-
-    // Cache local sur chaque variante
-    for (final phone in candidates) {
-      final local = _directory.findLocal(phone);
-      if (local != null) {
-        if (!requireRegisteredAccount) return local;
-        // Même en mode strict, un contact local issu d'un lookup serveur suffit
-        if (local.id.isNotEmpty) return local;
-      }
-    }
-
-    if (!_isOnline || !_isConnectedToSignaling) {
-      await _connectSignaling();
-      if (_isConnectedToSignaling) {
-        _isOnline = true;
-        _startHeartbeat();
-        if (_enabled) _startInboxPolling();
-      }
-    }
-    if (!_isOnline || !_isConnectedToSignaling) {
+    if (!StorageService.isValidPhoneNumber(rawPhone)) {
       if (requireRegisteredAccount) {
         throw const InternetLookupException(
-          'Le serveur UpChat est indisponible pour vérifier ce numéro.',
+          'Saisis un numéro complet avec son indicatif international.',
+          statusCode: 400,
         );
       }
       return null;
     }
 
-    try {
-      // Une seule requête avec le format canonique ; le serveur élargit aussi
-      final phone = candidates.first;
-      final res = await http
-          .get(_uri('/api/lookup', {'phone': phone}), headers: await _headers)
-          .timeout(const Duration(seconds: 10));
+    final candidates = StorageService.phoneLookupCandidates(rawPhone);
+    if (candidates.isEmpty) return null;
 
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body) as Map<String, dynamic>;
-        if (data['found'] == true) {
-          final resolvedPhone =
-              data['phone'] as String? ?? StorageService.normalizePhone(rawPhone);
-          final user = UserModel(
-            id: data['userId'] as String,
-            name: data['name'] as String? ?? resolvedPhone,
-            phoneNumber: resolvedPhone,
-            lastSeen: data['lastSeen'] != null
-                ? DateTime.tryParse(data['lastSeen'] as String) ??
-                      DateTime.now()
-                : DateTime.now(),
-          );
-          await _directory.upsert(user);
-          return user;
-        }
-      } else if (res.statusCode == 401) {
-        await _connectSignaling();
-        if (_isConnectedToSignaling) {
-          return await lookupByPhone(
-            rawPhone,
-            requireRegisteredAccount: requireRegisteredAccount,
-          );
-        }
-      } else if (res.statusCode >= 500) {
-        throw StateError('Le serveur UpChat est temporairement indisponible.');
+    if (!requireRegisteredAccount) {
+      for (final phone in candidates) {
+        final local = _directory.findLocal(phone);
+        if (local != null) return local;
       }
-    } catch (e) {
-      debugPrint('InternetService: lookup error: $e');
-      if (e is StateError) rethrow;
     }
-    return null;
+
+    try {
+      if (!_isOnline || !_isConnectedToSignaling) {
+        bool connected;
+        try {
+          connected = await _reconnectSignaling();
+        } on StateError catch (error) {
+          throw InternetLookupException(
+            error.message.toString(),
+            statusCode: 409,
+          );
+        }
+        if (!connected) {
+          if (requireRegisteredAccount) {
+            throw const InternetLookupException(
+              'Le relais est indisponible pour vérifier ce numéro. Réessaie.',
+              statusCode: 503,
+            );
+          }
+          return null;
+        }
+      }
+
+      final phone = candidates.first;
+      var retriedAfterAuth = false;
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final response = await http
+            .get(_uri('/api/lookup', {'phone': phone}), headers: await _headers)
+            .timeout(const Duration(seconds: 10));
+
+        if (response.statusCode == 401) {
+          if (!retriedAfterAuth) {
+            retriedAfterAuth = true;
+            bool reconnected;
+            try {
+              reconnected = await _reconnectSignaling();
+            } on StateError catch (error) {
+              throw InternetLookupException(
+                error.message.toString(),
+                statusCode: 409,
+              );
+            }
+            if (reconnected) continue;
+          }
+          throw const InternetLookupException(
+            'La session du relais a expiré. Relance la recherche.',
+            statusCode: 401,
+          );
+        }
+
+        if (response.statusCode == 404) return null;
+        if (response.statusCode == 429) {
+          throw const InternetLookupException(
+            'Trop de recherches rapprochées. Attends un instant puis réessaie.',
+            statusCode: 429,
+          );
+        }
+        if (response.statusCode >= 500) {
+          throw const InternetLookupException(
+            'Le relais rencontre un problème temporaire. Réessaie.',
+            statusCode: 503,
+          );
+        }
+        if (response.statusCode != 200) {
+          throw InternetLookupException(
+            'La recherche a été refusée par le relais (HTTP ${response.statusCode}).',
+            statusCode: response.statusCode,
+          );
+        }
+
+        final decoded = jsonDecode(response.body);
+        if (decoded is! Map<String, dynamic> || decoded['found'] is! bool) {
+          throw const InternetLookupException(
+            'Le relais a renvoyé une réponse invalide.',
+            statusCode: 502,
+          );
+        }
+        if (decoded['found'] != true) return null;
+
+        final userId = decoded['userId'];
+        if (userId is! String || userId.trim().isEmpty) {
+          throw const InternetLookupException(
+            'Le relais a renvoyé un compte incomplet.',
+            statusCode: 502,
+          );
+        }
+
+        final returnedPhone = decoded['phone'];
+        final resolvedPhone = returnedPhone is String
+            ? StorageService.normalizePhone(returnedPhone)
+            : StorageService.normalizePhone(rawPhone);
+        final returnedName = decoded['name'];
+        final returnedLastSeen = decoded['lastSeen'];
+        final user = UserModel(
+          id: userId,
+          name: returnedName is String ? returnedName : resolvedPhone,
+          phoneNumber: resolvedPhone,
+          lastSeen: returnedLastSeen is String
+              ? DateTime.tryParse(returnedLastSeen) ?? DateTime.now()
+              : DateTime.now(),
+        );
+        await _directory.upsert(user);
+        return user;
+      }
+      return null;
+    } on InternetLookupException {
+      rethrow;
+    } on TimeoutException {
+      throw const InternetLookupException(
+        'Le délai de recherche est dépassé. Réessaie.',
+        statusCode: 408,
+      );
+    } on FormatException {
+      throw const InternetLookupException(
+        'Le relais a renvoyé une réponse illisible.',
+        statusCode: 502,
+      );
+    } catch (error) {
+      debugPrint('InternetService: phone lookup failed (${error.runtimeType}).');
+      throw const InternetLookupException(
+        'La recherche n’a pas abouti. Vérifie ta connexion puis réessaie.',
+      );
+    }
   }
 
   /// Ré-enregistre sur le serveur même si le mode internet n'était pas actif.

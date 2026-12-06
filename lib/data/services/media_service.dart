@@ -26,7 +26,7 @@ class MediaService {
         imageQuality: 70,
       );
       if (picked == null) return null;
-      return _persistPickedFile(picked, 'images', 'image');
+      return await _persistPickedFile(picked, 'images', 'image');
     } catch (e) {
       debugPrint('Erreur pickImage: $e');
       return null;
@@ -41,7 +41,7 @@ class MediaService {
         maxDuration: const Duration(minutes: 2),
       );
       if (picked == null) return null;
-      return _persistPickedFile(picked, 'videos', 'video');
+      return await _persistPickedFile(picked, 'videos', 'video');
     } catch (e) {
       debugPrint('Erreur pickVideo: $e');
       return null;

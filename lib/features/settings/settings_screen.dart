@@ -28,7 +28,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _checkingUpdate = false;
   AppUpdateInfo? _availableUpdate;
   late bool _autoCleanup;
-  late bool _autoPlayStories;
   late int _storyDuration;
   int _versionTaps = 0;
 
@@ -73,7 +72,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _autoCleanup = StorageService.autoCleanup;
-    _autoPlayStories = StorageService.autoPlayStories;
     _storyDuration = StorageService.storyViewDuration;
   }
 

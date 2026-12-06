@@ -55,9 +55,40 @@ Toute permission iOS doit correspondre à une fonction approuvée : Bluetooth, r
 
 Utiliser une bibliothèque cryptographique éprouvée et auditée ; aucune cryptographie maison. Préserver chiffrement Hive/gestion de clés existants, schéma versionné et migrations sauvegardées. Toute collecte, télémétrie, relais serveur ou mécanisme de compte exige une décision distincte.
 
-## 6. Interface et accessibilité iOS
+## 6. Design Apple — Apparence + Mouvement
 
-Préserver l’identité UpChat : interface française, accent bleu unique, thèmes clair/sombre/OLED et comportements existants validés. Utiliser les conventions Human Interface Guidelines sans copier les marques, textes ou actifs d’applications de référence. Prévoir des cibles tactiles d’au moins 44 pt, VoiceOver, tailles de texte accessibles, contraste, réduire les animations/transparences et états lisibles autrement que par la couleur.
+Cette section reprend les exigences de design Apple du markdown fourni par l’utilisateur (MODULE 16 : les deux axes **Apparence** et **Mouvement**). Elle complète les consignes de plateforme ci-dessus ; elle ne prétend pas que les skills Claude « Apparence » et « Mouvement » ont été installés dans ce dépôt. Pour chaque écran et animation, appliquer ces critères et noter les écarts avant → après avec des valeurs observables.
+
+### Apparence — Human Interface Guidelines
+
+S’appuyer sur les principes Apple de **Hiérarchie, Harmonie et Cohérence**, adaptés à Flutter et à l’identité UpChat. Les chiffres ci-dessous sont des repères à vérifier et adapter au contexte, pas des valeurs universelles imposées à toutes les plateformes.
+
+- **Zone sûre :** aucun contenu ou contrôle important masqué par l’encoche, la Dynamic Island, les barres système ou l’indicateur d’accueil.
+- **Espacement :** grille cohérente de 8 pt ; marge de téléphone généralement 16 pt ; éviter les espacements choisis au hasard.
+- **Typographie :** hiérarchie claire. Repères du document fourni : titre 34 pt, corps 17 pt, légende 13 pt ; respecter le text scaling système et ne pas réduire le texte pour faire tenir l’écran.
+- **Cibles tactiles :** au moins 44 × 44 pt pour les contrôles interactifs (ou cible équivalente en pixels logiques Flutter).
+- **Contraste :** viser au minimum 4,5:1 pour le texte courant ; vérifier clair et sombre. Ne pas encoder un état par la couleur seule.
+- **Hiérarchie d’action :** une action principale identifiable par écran, visuellement prioritaire ; éviter deux boutons principaux concurrents côte à côte. Appliquer la loi de Hick et le test de compréhension en deux secondes sans supprimer les options nécessaires.
+- **Cohérence :** un même geste doit conserver le même sens dans toute l’application ; préserver les conventions de navigation et les comportements UpChat déjà validés.
+
+### Mouvement — réponse immédiate et animation
+
+S’inspirer des principes WWDC « Designing Fluid Interfaces » cités dans le markdown fourni, en les adaptant aux animations Flutter et au WebView actuel.
+
+- **Réponse perçue immédiate :** au toucher, afficher immédiatement un état visuel (pression, sélection, progression). « 0 ms » est un objectif de feedback, pas une garantie de latence réseau ou de fin d’action.
+- **Interruptibilité :** l’utilisateur peut inverser ou interrompre une transition en cours ; une animation ne doit pas bloquer les entrées.
+- **Mouvement naturel :** éviter le mouvement linéaire qui s’arrête brutalement. Préférer une courbe ou un ressort doux ; 0,4 s et amortissement 1,0 sont les repères du document source, à ajuster selon le geste et le composant.
+- **Continuité utile :** animer seulement lorsqu’un mouvement clarifie une relation, un changement d’état ou une navigation. Respecter « réduire les animations » et proposer un comportement de repli.
+- **Vérification :** tester une animation en la touchant, en la renversant à mi-parcours et en vérifiant que le contrôle reste réactif. Rapporter les animations non testées comme telles.
+
+### Checklist Apple Apparence + Mouvement
+
+- [ ] Zone sûre et marges cohérentes vérifiées ; hiérarchie typographique accessible.
+- [ ] Cibles interactives ≥ 44 × 44 pt ; contraste vérifié en clair et sombre.
+- [ ] Contenu prioritaire, action principale évidente ; décisions d’interface cohérentes.
+- [ ] Feedback visuel immédiat ; animations pertinentes et interruptibles, sans blocage.
+- [ ] Aucun mouvement linéaire à arrêt brutal ; préférence de réduction du mouvement respectée.
+- [ ] Pour une revue d’écran existant : consigner chaque constat en « avant → après » avec mesures réelles, et distinguer les contrôles exécutés des non testés.
 
 Ne jamais rendre une action destructive (effacer l’historique, supprimer un pair, renouveler l’identité) irréversible sans confirmation adaptée. Ne pas promettre la protection contre toutes les captures d’écran sur iOS ; les limitations de la plateforme doivent rester explicites.
 

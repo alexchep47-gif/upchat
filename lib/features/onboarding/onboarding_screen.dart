@@ -383,47 +383,6 @@ class _IntroPage extends StatelessWidget {
   }
 }
 
-class _FeatureChip extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final String label;
-
-  const _FeatureChip({
-    required this.icon,
-    required this.color,
-    required this.label,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF141C2E),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF243049)),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 22),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _OnboardingHeader extends StatelessWidget {
   final int page;
   const _OnboardingHeader({required this.page});
@@ -434,14 +393,20 @@ class _OnboardingHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
       child: Row(
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: const BoxDecoration(
-              color: AppColors.primary,
-              shape: BoxShape.circle,
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.asset(
+              'assets/upchat_mark.png',
+              width: 42,
+              height: 42,
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) => Container(
+                width: 42,
+                height: 42,
+                color: AppColors.primary,
+                child: const Icon(Icons.forum_rounded, color: Colors.white),
+              ),
             ),
-            child: const Icon(Icons.forum_rounded, color: Colors.white),
           ),
           const SizedBox(width: 10),
           Expanded(

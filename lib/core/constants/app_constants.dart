@@ -10,12 +10,6 @@ class AppConstants {
   static const String authorCredit =
       'Créé par NEMMEGNE CHEPING ALEXANDRE MERVIN\nNationalité : Camerounaise';
 
-  // Couleurs de base : palette bleue exclusivement.
-  static const int primaryBlue = 0xFF2AABEE;
-  static const int accentBlue = 0xFF2AABEE;
-  static const int lightBlue = 0xFFDFF3FF;
-  static const int darkBlue = 0xFF229ED9;
-
   // Nearby Connections
   static const String serviceId = 'com.upchat.p2p';
   static const String strategy = 'P2P_CLUSTER';

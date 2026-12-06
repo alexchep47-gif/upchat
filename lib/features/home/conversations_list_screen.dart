@@ -126,7 +126,7 @@ class _ConversationsListScreenState extends State<ConversationsListScreen> {
                       if (!hasContent)
                         SliverFillRemaining(
                           hasScrollBody: false,
-                          child: _EmptyConversationState(onNewChat: _openNewChat),
+                          child: const _EmptyConversationState(),
                         )
                       else
                         _ConversationSliver(
@@ -679,37 +679,17 @@ class _ConversationTile extends StatelessWidget {
 }
 
 class _EmptyConversationState extends StatelessWidget {
-  final VoidCallback onNewChat;
-
-  const _EmptyConversationState({required this.onNewChat});
+  const _EmptyConversationState();
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 40, 24, 24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const EmptyState(
-            icon: Icons.forum_outlined,
-            title: 'Aucune discussion',
-            subtitle: 'Démarre une conversation avec un contact.',
-          ),
-          const SizedBox(height: 18),
-          ElevatedButton.icon(
-            onPressed: onNewChat,
-            icon: const Icon(Icons.edit_square),
-            label: const Text('Démarrer une discussion'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(28),
-              ),
-            ),
-          ),
-        ],
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(24, 40, 24, 24),
+      child: EmptyState(
+        icon: Icons.forum_outlined,
+        title: 'Aucune discussion',
+        subtitle:
+            'Utilise le bouton « Nouvelle discussion » en haut pour rechercher un contact.',
       ),
     );
   }

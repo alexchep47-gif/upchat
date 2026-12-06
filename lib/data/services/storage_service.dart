@@ -192,13 +192,27 @@ class StorageService {
       // Si l'utilisateur a collé 2376… déjà couvert ; sinon on conserve les chiffres
       // mais on préfère le + pour les lookups serveur.
       if (digits.startsWith('237') && digits.length >= 12) {
-        return '+${digits.substring(0, 12)}';
+        return '+$digits';
       }
     }
     if (trimmed.startsWith('+') || digits.length >= 10) {
       return '+$digits';
     }
     return digits;
+  }
+
+  /// Vérifie le format international E.164 après normalisation.
+  static bool isValidPhoneNumber(String raw) {
+    final normalized = normalizePhone(raw);
+    if (!normalized.startsWith('+')) return false;
+
+    final digits = normalized.substring(1);
+    if (digits.length < 8 || digits.length > 15) return false;
+
+    final firstDigit = digits.codeUnitAt(0);
+    if (firstDigit < 49 || firstDigit > 57) return false;
+
+    return digits.codeUnits.every((digit) => digit >= 48 && digit <= 57);
   }
 
   /// Variantes à essayer côté lookup (même personne, saisie différente).

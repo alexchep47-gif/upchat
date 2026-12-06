@@ -97,8 +97,8 @@ jobs:
             echo "Signature debug de secours — aucune keystore release injectée"
           fi
 
-      - name: Generate UpChat U app icon
-        run: dart run flutter_launcher_icons -f flutter_launcher_icons_android.yaml || true
+      - name: Generate UpChat app icon
+        run: dart run flutter_launcher_icons -f flutter_launcher_icons_android.yaml
 
       - name: Ensure Android platform files
         run: |

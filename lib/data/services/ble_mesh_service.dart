@@ -47,9 +47,15 @@ class BleMeshService {
     }
   }
 
-  Future<void> connect(BluetoothDevice device) async {
+  Future<void> connect(
+    BluetoothDevice device, {
+    required License license,
+  }) async {
     await disconnect();
-    await device.connect(timeout: const Duration(seconds: 12));
+    await device.connect(
+      license: license,
+      timeout: const Duration(seconds: 12),
+    );
     final services = await device.discoverServices();
     final service = services.where((s) => s.uuid == serviceUuid).firstOrNull;
     if (service == null) {

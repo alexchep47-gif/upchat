@@ -49,12 +49,12 @@ class ConnectedDevicesScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _StatusCard(
-            icon: connectivity.isOnline ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
-            title: connectivity.isOnline ? 'Relais internet : en ligne' : 'Relais internet : hors ligne',
+            icon: connectivity.isHybridReady ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
+            title: connectivity.isHybridReady ? 'Relais internet : en ligne' : 'Relais internet : hors ligne',
             subtitle: connectivity.internetModeEnabled
                 ? 'La présence et les messages peuvent être relayés via le serveur.'
                 : 'Le mode internet reste désactivé ; le chat continue en local.',
-            color: connectivity.isOnline ? AppColors.online : AppColors.textSecondaryLight,
+            color: connectivity.isHybridReady ? AppColors.online : AppColors.textSecondaryLight,
           ),
           const SizedBox(height: 12),
           _StatusCard(
@@ -129,8 +129,19 @@ class _StatusCard extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         leading: CircleAvatar(backgroundColor: color.withOpacity(.14), child: Icon(icon, color: color)),
         title: Text(title),
-        subtitle: Text(subtitle),
-        trailing: action,
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(subtitle),
+            if (action != null) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: action!,
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
