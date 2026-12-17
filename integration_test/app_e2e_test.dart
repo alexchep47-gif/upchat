@@ -57,6 +57,7 @@ void main() {
     await tester.tap(find.byKey(const Key('connect-tab-wifi')));
     await settle(tester);
     await tester.enterText(find.byKey(const Key('tcp-host')), nodeA);
+    await settle(tester);
     await tester.tap(find.byKey(const Key('tcp-connect')));
     await pumpUntil(tester, find.byKey(const Key('connection-state-ready')), what: 'radio connectée');
     final myName = find.byKey(const Key('owner-tile'));
@@ -74,9 +75,18 @@ void main() {
     final outgoing = 'UpChat e2e $tag aller';
     final bobGot = bob.messages.firstWhere((m) => m.text == outgoing).timeout(const Duration(minutes: 2));
     await tester.enterText(find.byKey(const Key('chat-input')), outgoing);
+    await settle(tester);
+    final sendButton = tester.widget<IconButton>(find.byKey(const Key('chat-send')));
+    expect(sendButton.onPressed, isNotNull, reason: 'bouton Envoyer actif');
     await tester.tap(find.byKey(const Key('chat-send')));
     await settle(tester);
-    expect(find.text(outgoing), findsOneWidget);
+    // The input is cleared and the text now lives in a message bubble.
+    await pumpUntil(
+      tester,
+      find.descendant(of: find.byKey(const Key('chat-list')), matching: find.text(outgoing)),
+      what: 'bulle du message envoyé',
+    );
+    expect(tester.widget<TextField>(find.byKey(const Key('chat-input'))).controller!.text, isEmpty);
     final received = await bobGot;
     expect(received.channel, 0);
 
