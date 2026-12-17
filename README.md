@@ -1,44 +1,65 @@
 # UpChat
 
-**Messagerie P2P 100 % offline** — Bluetooth + WiFi Direct (Nearby Connections)
+Messagerie **sans Internet ni réseau mobile** pour Android : ton téléphone pilote une
+radio LoRa (modules compatibles avec le protocole maillé ouvert Meshtastic : T‑Beam,
+Heltec, RAK, T‑Echo…) en Bluetooth ou en Wi‑Fi, et les radios relaient les messages
+de proche en proche sur plusieurs kilomètres.
 
-Style moderne, fonctionne sans aucune connexion internet (portée radio locale).
+UpChat est une application indépendante : elle parle le protocole ouvert, avec sa
+propre interface et sa propre identité. Elle n’est pas affiliée au projet Meshtastic.
 
-## Créé par
+## Ce que fait l’app
 
-**NEMMEGNE CHEPING ALEXANDRE MERVIN**  
-Nationalité : **Camerounaise**
+| Onglet | Fonctions |
+| --- | --- |
+| **Messages** | Canaux de groupe chiffrés et messages privés, statut de chaque message (en file, envoyé, relayé, reçu, échec + motif), réessai, réponse en privé, notifications |
+| **Nœuds** | Toutes les radios entendues : nom, distance, signal (SNR/RSSI), nombre de sauts, batterie, télémétrie, favoris, traceroute |
+| **Carte** | Position des radios sur OpenStreetMap, « me localiser » |
+| **Radio** | Connexion Bluetooth (scan + appairage) ou Wi‑Fi (IP), nom de la radio, région/portée LoRa, canaux (créer, clé privée aléatoire, partage par QR code, import par QR ou lien), position fixe depuis le téléphone, thème, effacement des données |
 
-## Fonctionnalités
+Les permissions (Bluetooth, position, caméra, notifications) sont demandées au moment
+où la fonction sert, avec une explication et une alternative si tu refuses.
 
-- Messagerie 1-à-1 offline (découverte automatique des appareils proches)
-- Groupes offline
-- Médias (images, vidéos) avec transfert binaire
-- Stories offline (24 h)
-- Mode mesh (relais 1 hop)
-- Accusés de réception / lecture
-- Indicateur « en train d'écrire »
-- Chiffrement local (Hive + AES)
-- Verrou biométrique facultatif au retour dans l’application
-- Thème clair / sombre OLED
-- Interface en français
+L’historique est stocké chiffré (AES, clé dans le Keystore Android) et ne quitte jamais
+le téléphone autrement que par la radio. Aucun serveur, aucun compte.
 
-## Limites importantes
+## Architecture
 
-- **Portée** : quelques dizaines de mètres (Bluetooth / WiFi Direct).  
-  Une portée de centaines de km est **impossible** sans internet ou réseau cellulaire.
-- **Android uniquement** pour le vrai P2P offline (Nearby Connections = Google Play Services).
-- **Android ↔ iPhone** et **iPhone ↔ iPhone** offline ne sont pas supportés par les APIs natives de façon interopérable. Un mode internet serait nécessaire pour le cross-plateforme.
+```
+lib/mesh/proto/        codec protobuf écrit à la main (vérifié octet par octet contre les bindings officiels)
+lib/mesh/transport/    liens radio : TCP (trames 0x94C3) ; Bluetooth LE dans lib/platform/ble_link.dart
+lib/mesh/state/        machines à états explicites : connexion radio, statut d’un message
+lib/mesh/mesh_client.dart  handshake, nœuds, messages, ACK, admin (canaux, config), traceroute, redémarrages
+lib/app/               contrôleur (ChangeNotifier), stockage chiffré, notifications
+lib/ui/                écrans Flutter (Material 3, clair/sombre, français)
+```
 
-## Compilation
+## Vérifications (GitHub Actions)
 
-L'APK est généré automatiquement via **GitHub Actions** à chaque push sur `main`.
+* **checks** : `dart analyze --fatal-infos`, tests du codec, des machines à états et de l’UI.
+* **mesh-live** : deux vrais firmwares radio (`meshtasticd`, PHY LoRa simulé par UDP)
+  maillés entre eux ; le client UpChat les pilote sans aucun mock (handshake, renommage
+  + redémarrage, découverte, messages dans les deux sens, rafale, traceroute, canal
+  privé, limites, reconnexion).
+* **android-e2e** : l’APK tourne sur un émulateur Android 11 ; le test pilote l’interface
+  (connexion Wi‑Fi à la radio A, liste des nœuds, envoi d’un message reçu réellement par
+  la radio B, réception de la réponse de B, déconnexion).
+* **Build Android APK** : APK release signé (keystore fournie par les secrets GitHub).
 
-1. Onglet **Actions** du dépôt
-2. Workflow **Build APK**
-3. Télécharger l'artefact `upchat-apk`
-4. Installer sur téléphone Android (avec Google Play Services)
+En local :
 
-## Licence
+```bash
+pip install meshtastic           # seulement pour configurer le labo
+./tool/mesh_lab.sh               # 2 radios : 127.0.0.1:4403 et :4404
+MESH_NODE_A=127.0.0.1:4403 MESH_NODE_B=127.0.0.1:4404 flutter test --tags live test/live
+```
 
-Projet personnel — **NEMMEGNE CHEPING ALEXANDRE MERVIN** (Cameroun)
+## Limites connues
+
+* Bluetooth : impossible à tester en CI sans matériel ; à valider avec une vraie radio.
+* Messages privés dans le labo simulé : le firmware répond « canal ou clé différents »
+  (même avec le client officiel en ligne de commande). Sur vraies radios, les messages
+  privés reposent sur l’échange de clés publiques entre radios.
+* Pas encore de service en arrière-plan : la connexion radio vit tant que l’app est ouverte.
+* La bibliothèque Bluetooth `flutter_blue_plus` est utilisée sous sa licence non commerciale :
+  une diffusion commerciale demande une licence payante.
