@@ -111,3 +111,53 @@ jobs:
           name: upchat-apk
           path: build/app/outputs/flutter-apk/app-*.apk
           retention-days: 30
+
+  release:
+    name: Publier la release GitHub
+    needs: build-apk
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: upchat-apk
+          path: apk
+      - name: Créer ou mettre à jour la release de la version du pubspec
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEYSTORE: ${{ secrets.UPCHAT_KEYSTORE_BASE64 != '' || secrets.KEYSTORE_BASE64 != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_KEYSTORE" != "true" ]; then
+            echo "::warning::Pas de keystore release : aucune release publiée avec une signature debug"; exit 0
+          fi
+          FULL=$(grep '^version:' pubspec.yaml | awk '{print $2}')
+          NAME=${FULL%%+*}; BUILD=${FULL##*+}
+          TAG="v$NAME"
+          mkdir -p out
+          cp apk/app-release.apk "out/UpChat-$NAME-$BUILD-universal.apk"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            [ -f "apk/app-$abi-release.apk" ] && cp "apk/app-$abi-release.apk" "out/UpChat-$NAME-$BUILD-$abi.apk"
+          done
+          (cd out && for f in *.apk; do sha256sum "$f" > "$f.sha256"; done)
+          cat > notes.md <<NOTES
+          UpChat $NAME (build $BUILD) — messagerie hors réseau via une radio LoRa (protocole maillé ouvert compatible Meshtastic), Android 9 et plus.
+
+          - Connexion à la radio en Bluetooth ou en Wi‑Fi
+          - Canaux chiffrés, messages privés, statut de chaque message, notifications
+          - Liste des nœuds (distance, signal, batterie, traceroute) et carte
+          - Réglages radio : nom, région/portée LoRa, canaux privés, partage et import par QR code
+
+          Installe \`UpChat-$NAME-$BUILD-universal.apk\` (ou la version de ton processeur, souvent arm64-v8a).
+          Commit : ${GITHUB_SHA}
+          NOTES
+          sed -i 's/^          //' notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+            gh release edit "$TAG" --title "UpChat $NAME (build $BUILD)" --notes-file notes.md --latest
+          else
+            gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "UpChat $NAME (build $BUILD)" --notes-file notes.md --latest
+          fi
