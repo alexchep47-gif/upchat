@@ -167,7 +167,7 @@ void main() {
     final ch = MeshChannel(
       index: 1,
       role: ChannelRole.secondary,
-      settings: ChannelSettings(name: 'Test$tag'.substring(0, 10), psk: Uint8ListCompat.from(psk)),
+      settings: ChannelSettings(name: 'T${tag.padLeft(9, '0')}'.substring(0, 10), psk: Uint8ListCompat.from(psk)),
     );
     await alice.setChannel(ch);
     final back = await alice.fetchChannel(1);
