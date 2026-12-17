@@ -1,19 +1,17 @@
-name: Build Android and Web
+name: Build Android APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'claude/**' ]
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
-  actions: write
+  contents: read
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
 
@@ -26,6 +24,7 @@ jobs:
         with:
           flutter-version: '3.47.8'
           channel: 'stable'
+          cache: true
 
       - name: Install required Android NDK
         run: |
@@ -34,38 +33,20 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358"
 
-      - name: Inject Firebase Flutter options
+      - name: Inject fixed release keystore
         env:
-          FIREBASE_OPTIONS_DART_BASE64: ${{ secrets.FIREBASE_OPTIONS_DART_BASE64 }}
-        run: |
-          if [ -n "$FIREBASE_OPTIONS_DART_BASE64" ]; then
-            printf '%s' "$FIREBASE_OPTIONS_DART_BASE64" | base64 --decode > lib/firebase_options.dart
-          else
-            echo "FIREBASE_OPTIONS_DART_BASE64 absent — Firebase restera désactivé sans bloquer le mode hors ligne"
-          fi
-
-      - name: Inject Android Firebase configuration and fixed keystore
-        env:
-          FIREBASE_ANDROID_JSON_BASE64: ${{ secrets.FIREBASE_ANDROID_JSON_BASE64 || secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           UPCHAT_KEYSTORE_BASE64: ${{ secrets.UPCHAT_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$FIREBASE_ANDROID_JSON_BASE64" ]; then
-            printf '%s' "$FIREBASE_ANDROID_JSON_BASE64" | base64 --decode > android/app/google-services.json
-          else
-            echo "FIREBASE_ANDROID_JSON_BASE64 absent — build Android sans authentification Firebase distante"
-          fi
           if [ -n "$UPCHAT_KEYSTORE_BASE64" ]; then
             printf '%s' "$UPCHAT_KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
-            echo "Keystore release injectée ($(wc -c < android/app/release-keystore.jks) octets)"
+            echo "Keystore release injectée"
           else
             echo "UPCHAT_KEYSTORE_BASE64 absent — signature debug de secours"
           fi
 
       - name: Get dependencies
         run: |
-          flutter clean
-          rm -rf android/.gradle
-          flutter pub get
+          flutter pub get --enforce-lockfile
 
       - name: Validate Android release keystore
         env:
@@ -97,40 +78,19 @@ jobs:
             echo "Signature debug de secours — aucune keystore release injectée"
           fi
 
-      - name: Generate UpChat app icon
-        run: dart run flutter_launcher_icons -f flutter_launcher_icons_android.yaml
-
-      - name: Ensure Android platform files
-        run: |
-          if [ ! -f android/settings.gradle ] || [ ! -f android/app/build.gradle ]; then
-            flutter create --platforms=android . --project-name upchat
-          fi
-
       - name: Build universal APK (Android 9+) — signed release
         env:
           UPCHAT_KEYSTORE_PASSWORD: ${{ secrets.UPCHAT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           UPCHAT_KEY_ALIAS: ${{ secrets.UPCHAT_KEY_ALIAS || secrets.KEY_ALIAS }}
           UPCHAT_KEY_PASSWORD: ${{ secrets.UPCHAT_KEY_PASSWORD || secrets.KEY_PASSWORD }}
-          GOOGLE_SERVER_CLIENT_ID: ${{ secrets.GOOGLE_SERVER_CLIENT_ID }}
-          UPCHAT_SERVER_URL: ${{ secrets.UPCHAT_SERVER_URL }}
-        run: |
-          DEFINES=()
-          if [ -n "$GOOGLE_SERVER_CLIENT_ID" ]; then DEFINES+=("--dart-define=GOOGLE_SERVER_CLIENT_ID=$GOOGLE_SERVER_CLIENT_ID"); fi
-          if [ -n "$UPCHAT_SERVER_URL" ]; then DEFINES+=("--dart-define=UPCHAT_SERVER_URL=$UPCHAT_SERVER_URL"); fi
-          flutter build apk --release "${DEFINES[@]}"
+        run: flutter build apk --release
 
       - name: Build APKs by ABI — signed release
         env:
           UPCHAT_KEYSTORE_PASSWORD: ${{ secrets.UPCHAT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           UPCHAT_KEY_ALIAS: ${{ secrets.UPCHAT_KEY_ALIAS || secrets.KEY_ALIAS }}
           UPCHAT_KEY_PASSWORD: ${{ secrets.UPCHAT_KEY_PASSWORD || secrets.KEY_PASSWORD }}
-          GOOGLE_SERVER_CLIENT_ID: ${{ secrets.GOOGLE_SERVER_CLIENT_ID }}
-          UPCHAT_SERVER_URL: ${{ secrets.UPCHAT_SERVER_URL }}
-        run: |
-          DEFINES=()
-          if [ -n "$GOOGLE_SERVER_CLIENT_ID" ]; then DEFINES+=("--dart-define=GOOGLE_SERVER_CLIENT_ID=$GOOGLE_SERVER_CLIENT_ID"); fi
-          if [ -n "$UPCHAT_SERVER_URL" ]; then DEFINES+=("--dart-define=UPCHAT_SERVER_URL=$UPCHAT_SERVER_URL"); fi
-          flutter build apk --release --split-per-abi "${DEFINES[@]}"
+        run: flutter build apk --release --split-per-abi
 
       - name: Verify APK signatures
         run: |
@@ -148,166 +108,3 @@ jobs:
           name: upchat-apk
           path: build/app/outputs/flutter-apk/app-*.apk
           retention-days: 30
-
-      - name: Upload universal APK for the website job
-        uses: actions/upload-artifact@v5
-        with:
-          name: upchat-apk-universal
-          path: build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 30
-
-  build-web:
-    needs: build-apk
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.8'
-          channel: 'stable'
-
-      - name: Inject Firebase Flutter options (web)
-        env:
-          FIREBASE_OPTIONS_DART_BASE64: ${{ secrets.FIREBASE_OPTIONS_DART_BASE64 }}
-        run: |
-          if [ -n "$FIREBASE_OPTIONS_DART_BASE64" ]; then
-            printf '%s' "$FIREBASE_OPTIONS_DART_BASE64" | base64 --decode > lib/firebase_options.dart
-          fi
-
-      - name: Get dependencies
-        run: flutter pub get
-
-      - name: Ensure Web platform files
-        run: |
-          if [ ! -f web/index.html ] || [ ! -f web/manifest.json ]; then
-            flutter create --platforms=web . --project-name upchat
-          fi
-
-      - name: Build Flutter Web for Vercel (/app/)
-        run: |
-          flutter build web --release --base-href "/app/"
-          BUILD_ID="${{ github.sha }}"
-          echo "$BUILD_ID" > build/web/.last_build_id
-          date -u +"%Y-%m-%dT%H:%M:%SZ" > build/web/.deployed_at
-          if [ -f build/web/index.html ]; then
-            sed -i "s|flutter_bootstrap.js|flutter_bootstrap.js?v=${BUILD_ID}|g" build/web/index.html
-            sed -i "s|flutter.js|flutter.js?v=${BUILD_ID}|g" build/web/index.html
-            sed -i "s|main.dart.js|main.dart.js?v=${BUILD_ID}|g" build/web/index.html
-          fi
-
-      - name: Upload web build artifact
-        uses: actions/upload-artifact@v5
-        with:
-          name: upchat-web
-          path: build/web
-          retention-days: 30
-
-      - name: Download universal APK for the website
-        uses: actions/download-artifact@v5
-        with:
-          name: upchat-apk-universal
-          path: build/universal
-
-      - name: Deploy to upchat-web /app (Vercel)
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-        run: |
-          if [ -z "$GH_PAT" ]; then
-            echo "GH_PAT absent — skip deploy Vercel"
-            exit 0
-          fi
-          BUILD_ID="${{ github.sha }}"
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          rm -rf /tmp/upchat-web
-          git clone --depth 1 "https://x-access-token:${GH_PAT}@github.com/alexchep47-gif/upchat-web.git" /tmp/upchat-web
-          rm -rf /tmp/upchat-web/app
-          mkdir -p /tmp/upchat-web/app
-          cp -a build/web/. /tmp/upchat-web/app/
-          mkdir -p /tmp/upchat-web/downloads
-          cp build/universal/app-release.apk /tmp/upchat-web/downloads/UpChat-universal.apk
-          VER=$(grep '^version:' "$GITHUB_WORKSPACE/pubspec.yaml" | head -1 | awk '{print $2}' | tr '+' '-')
-          cp build/universal/app-release.apk "/tmp/upchat-web/downloads/UpChat-${VER}-universal.apk"
-          echo "$BUILD_ID" > /tmp/upchat-web/.last_build_id
-          echo "$BUILD_ID" > /tmp/upchat-web/app/.last_build_id
-          cd /tmp/upchat-web
-          git add -A
-          git commit -m "Deploy UpChat web ${BUILD_ID}" || echo "Nothing to commit"
-          git push origin main
-
-      - name: Build + force-publish GitHub Pages (latest web)
-        if: github.ref == 'refs/heads/main'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -e
-          BUILD_ID="${{ github.sha }}"
-          flutter build web --release --base-href "/upchat/" -o build/web-pages
-          echo "$BUILD_ID" > build/web-pages/.last_build_id
-          date -u +"%Y-%m-%dT%H:%M:%SZ" > build/web-pages/.deployed_at
-          if [ -f build/web-pages/index.html ]; then
-            sed -i "s|flutter_bootstrap.js|flutter_bootstrap.js?v=${BUILD_ID}|g" build/web-pages/index.html
-            sed -i "s|flutter.js|flutter.js?v=${BUILD_ID}|g" build/web-pages/index.html
-            sed -i "s|main.dart.js|main.dart.js?v=${BUILD_ID}|g" build/web-pages/index.html
-            # anti-cache navigateur
-            if ! grep -q 'no-cache' build/web-pages/index.html; then
-              sed -i 's|</head>|<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/>\n<meta http-equiv="Pragma" content="no-cache"/>\n</head>|' build/web-pages/index.html
-            fi
-          fi
-          rm -rf /tmp/upchat-pages && mkdir -p /tmp/upchat-pages/downloads
-          cp -a build/web-pages/. /tmp/upchat-pages/
-          cp build/universal/app-release.apk /tmp/upchat-pages/downloads/UpChat-universal.apk
-          VER=$(grep '^version:' "$GITHUB_WORKSPACE/pubspec.yaml" | head -1 | awk '{print $2}' | tr '+' '-')
-          cp build/universal/app-release.apk "/tmp/upchat-pages/downloads/UpChat-${VER}-universal.apk"
-          cd /tmp/upchat-pages
-          git init
-          git checkout -b gh-pages
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "GitHub Pages UpChat ${BUILD_ID} $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/alexchep47-gif/upchat.git"
-          git push -f origin gh-pages
-          echo "Pages branch updated: https://alexchep47-gif.github.io/upchat/?v=${BUILD_ID}"
-
-      - name: Trigger official Pages deployment job
-        if: github.ref == 'refs/heads/main'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -sS -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            "https://api.github.com/repos/alexchep47-gif/upchat/actions/workflows/deploy-pages.yml/dispatches" \
-            -d '{"ref":"main"}' || true
-
-      - name: Deploy to Firebase Hosting
-        if: github.ref == 'refs/heads/main'
-        env:
-          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-          FIREBASE_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON_BASE64 }}
-          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
-        run: |
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ] && [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON_BASE64" ] && [ -z "$FIREBASE_TOKEN" ]; then
-            echo "::notice::Firebase Hosting ignoré : ajoute FIREBASE_SERVICE_ACCOUNT_JSON (recommandé) ou FIREBASE_TOKEN dans les secrets GitHub."
-            exit 0
-          fi
-          flutter build web --release --base-href "/" -o build/web-firebase
-          if [ -n "$FIREBASE_SERVICE_ACCOUNT_JSON_BASE64" ]; then
-            printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON_BASE64" | base64 --decode > "$RUNNER_TEMP/firebase-sa.json"
-            export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-sa.json"
-            npx --yes firebase-tools@13 deploy --only hosting --project upchat-android --non-interactive
-          elif [ -n "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
-            printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/firebase-sa.json"
-            export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-sa.json"
-            npx --yes firebase-tools@13 deploy --only hosting --project upchat-android --non-interactive
-          else
-            npx --yes firebase-tools@13 deploy --only hosting --project upchat-android --non-interactive --token "$FIREBASE_TOKEN"
-          fi

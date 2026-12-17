@@ -7,17 +7,16 @@ plugins {
 android {
     namespace = "com.upchat.app"
     compileSdk = 36
-    // Version demandée par les plugins Firebase, Nearby et image_picker.
     ndkVersion = "28.2.13676358"
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
         coreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8
+        jvmTarget = JavaVersion.VERSION_17
     }
 
     defaultConfig {
@@ -44,8 +43,8 @@ android {
     }
     buildTypes {
         debug {
-            // La CI utilise aussi la clé fixe pour que les empreintes Firebase
-            // restent identiques pendant les essais d’APK signés.
+            // Même clé que la release quand la CI la fournit : un APK debug
+            // peut ainsi être mis à jour par la release sans désinstaller.
             signingConfig = file('release-keystore.jks').exists()
                 ? signingConfigs.release
                 : signingConfigs.debug
@@ -59,11 +58,6 @@ android {
             shrinkResources false
         }
     }
-}
-
-// The file is supplied by GitHub Actions from the Firebase project secret.
-if (file('google-services.json').exists()) {
-    apply plugin: 'com.google.gms.google-services'
 }
 
 flutter {

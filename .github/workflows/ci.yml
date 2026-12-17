@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.47.8'
+  # Real radio firmware (Linux build), pinned for reproducible runs.
+  MESH_IMAGE: meshtastic/meshtasticd@sha256:23e92b1331a3a471eaef0c63cbca4365ca40b3111a9781cfdbe5a5114e5773d4
+
+jobs:
+  checks:
+    name: Analyse + tests unitaires
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Analyse statique
+        run: dart analyze --fatal-infos lib test integration_test
+      - name: Protocole + machines à états + UI
+        run: flutter test --exclude-tags live
+      - name: Pas de secret dans le dépôt
+        run: |
+          if git ls-files | grep -Ei '\.(jks|keystore)$|google-services\.json|key\.properties'; then
+            echo "::error::Fichier secret versionné"; exit 1
+          fi
+
+  mesh-live:
+    name: Tests réels contre 2 radios (firmware)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Outil de configuration du labo
+        run: pipx install meshtastic
+      - name: Démarrer deux nœuds radio maillés
+        run: ./tool/mesh_lab.sh
+      - name: Tests de bout en bout (aucun mock)
+        env:
+          MESH_NODE_A: 127.0.0.1:4403
+          MESH_NODE_B: 127.0.0.1:4404
+        run: flutter test --tags live test/live --reporter expanded
+      - name: Journaux des radios
+        if: always()
+        run: |
+          docker logs upchat-node-a 2>&1 | tail -n 200 | grep -v 'msg=' || true
+          docker logs upchat-node-b 2>&1 | tail -n 200 | grep -v 'msg=' || true
+
+  android-e2e:
+    name: App Android sur émulateur ↔ radios réelles
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Composants Android SDK
+        run: |
+          SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager -perm -u+x | head -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358" >/dev/null
+      - name: Activer KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: pipx install meshtastic
+      - name: Démarrer deux nœuds radio maillés
+        run: ./tool/mesh_lab.sh
+      - name: Pré-compiler l'APK de test
+        run: flutter build apk --debug
+      - name: Lancer l'app sur l'émulateur Android 11
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: flutter test integration_test/app_e2e_test.dart -d emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_B=10.0.2.2:4404 --reporter expanded
+      - name: Journaux des radios
+        if: always()
+        run: |
+          docker logs upchat-node-a 2>&1 | tail -n 200 | grep -v 'msg=' || true
+          docker logs upchat-node-b 2>&1 | tail -n 200 | grep -v 'msg=' || true

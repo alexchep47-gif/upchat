@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:upchat/mesh/state/connection_machine.dart';
 import 'package:upchat/mesh/state/message_status.dart';
 import 'package:upchat/mesh/transport/stream_framing.dart';
+import 'package:upchat/mesh/transport/tcp_link.dart';
 import 'dart:typed_data';
 
 void main() {
@@ -83,6 +84,19 @@ void main() {
 
     test('refuses to wrap more than 512 bytes', () {
       expect(() => StreamFraming.wrap(Uint8List(513)), throwsArgumentError);
+    });
+  });
+
+  group('TcpRadioLink.parse', () {
+    test('accepts host and host:port', () {
+      expect(TcpRadioLink.parse('192.168.1.42').port, 4403);
+      expect(TcpRadioLink.parse(' radio.local:4404 ').host, 'radio.local');
+      expect(TcpRadioLink.parse('10.0.2.2:4404').port, 4404);
+    });
+    test('rejects garbage', () {
+      for (final bad in ['', 'pas une adresse', 'x:0', 'x:70000', 'host:abc', 'a b:1']) {
+        expect(() => TcpRadioLink.parse(bad), throwsFormatException, reason: bad);
+      }
     });
   });
 }

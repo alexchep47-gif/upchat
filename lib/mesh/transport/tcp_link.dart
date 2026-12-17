@@ -27,18 +27,28 @@ class TcpRadioLink extends RadioLink {
   @override
   String get address => port == defaultPort ? host : '$host:$port';
 
-  /// Parses "host" or "host:port".
+  /// Parses "host" or "host:port" (IPv4 or DNS name). Throws a
+  /// [FormatException] with a French message on anything else.
   static TcpRadioLink parse(String input) {
     final s = input.trim();
+    var host = s;
+    var port = defaultPort;
     final idx = s.lastIndexOf(':');
-    if (idx > 0 && !s.contains(']')) {
-      final port = int.tryParse(s.substring(idx + 1));
-      if (port != null && port > 0 && port < 65536) {
-        return TcpRadioLink(s.substring(0, idx), port: port);
+    if (idx >= 0) {
+      host = s.substring(0, idx);
+      final p = int.tryParse(s.substring(idx + 1));
+      if (p == null || p <= 0 || p > 65535) {
+        throw const FormatException('Port invalide (1 à 65535)');
       }
+      port = p;
     }
-    return TcpRadioLink(s);
+    if (!_hostPattern.hasMatch(host)) {
+      throw const FormatException('Adresse invalide');
+    }
+    return TcpRadioLink(host, port: port);
   }
+
+  static final _hostPattern = RegExp(r'^[A-Za-z0-9]([A-Za-z0-9-]{0,62})(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}))*$');
 
   @override
   Stream<Uint8List> get frames => _frames.stream;

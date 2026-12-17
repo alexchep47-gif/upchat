@@ -699,7 +699,7 @@ class MeshClient {
           settings: set.settings[i],
           role: i == 0 ? ChannelRole.primary : ChannelRole.secondary,
         ));
-      } else if (replaceAll && (this.channels[i]?.isEnabled ?? false)) {
+      } else if (replaceAll && (channels[i]?.isEnabled ?? false)) {
         list.add(MeshChannel(index: i, role: ChannelRole.disabled));
       }
     }
