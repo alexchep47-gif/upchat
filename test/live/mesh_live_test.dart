@@ -1,0 +1,211 @@
+@Tags(['live'])
+library;
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:upchat/mesh/mesh_client.dart';
+import 'package:upchat/mesh/models.dart';
+import 'package:upchat/mesh/proto/messages.dart';
+import 'package:upchat/mesh/state/connection_machine.dart';
+import 'package:upchat/mesh/state/message_status.dart';
+import 'package:upchat/mesh/transport/tcp_link.dart';
+
+/// End-to-end tests against two REAL radio firmware nodes meshing with each
+/// other (see tool/mesh_lab.sh). No mock: every byte goes through the
+/// firmware's API server, router, encryption and mesh transport.
+///
+///   MESH_NODE_A=127.0.0.1:4403 MESH_NODE_B=127.0.0.1:4404 flutter test test/live
+void main() {
+  // Real radio timings (reboots, LoRa airtime) exceed the 30 s default.
+  const liveTimeout = Timeout(Duration(minutes: 3));
+  final a = Platform.environment['MESH_NODE_A'];
+  final b = Platform.environment['MESH_NODE_B'];
+  final skip = (a == null || b == null) ? 'MESH_NODE_A / MESH_NODE_B non définis' : null;
+  final tag = Random().nextInt(1 << 30).toRadixString(36);
+
+  late MeshClient alice;
+  late MeshClient bob;
+
+  setUpAll(() async {
+    if (skip != null) return;
+    alice = MeshClient();
+    bob = MeshClient();
+    await alice.connect(() => TcpRadioLink.parse(a!)).timeout(const Duration(seconds: 60));
+    await bob.connect(() => TcpRadioLink.parse(b!)).timeout(const Duration(seconds: 60));
+  });
+
+  tearDownAll(() async {
+    if (skip != null) return;
+    await alice.dispose();
+    await bob.dispose();
+  });
+
+  Future<T> waitFor<T>(Stream<T> s, bool Function(T) test, {Duration timeout = const Duration(seconds: 90)}) =>
+      s.firstWhere(test).timeout(timeout);
+
+  test('handshake gives node number, channels and radio config', () {
+    for (final c in [alice, bob]) {
+      expect(c.state, RadioConnectionState.ready);
+      expect(c.myNodeNum, isNot(0));
+      expect(c.myNode, isNotNull);
+      expect(c.activeChannels.first.role, ChannelRole.primary);
+      expect(c.configs[ConfigSection.lora]!.lora.region, 3);
+      expect(c.metadata?.firmwareVersion, isNotEmpty);
+    }
+    expect(alice.myNodeNum, isNot(bob.myNodeNum));
+  }, skip: skip, timeout: liveTimeout);
+
+  test('rename the radio, survive its reboot, read the name back', () async {
+    // The firmware reboots ~7 s after an owner change: the client must
+    // notice the lost link and reconnect by itself.
+    final aliceDown = alice.stateChanges.firstWhere((s) => s == RadioConnectionState.failed);
+    final bobDown = bob.stateChanges.firstWhere((s) => s == RadioConnectionState.failed);
+    await alice.setOwner(longName: 'UpChat Alice $tag', shortName: 'ALI');
+    await bob.setOwner(longName: 'UpChat Bob $tag', shortName: 'BOB');
+    await aliceDown.timeout(const Duration(seconds: 40));
+    await bobDown.timeout(const Duration(seconds: 40));
+    expect(alice.rebootExpected, isTrue);
+    await alice.waitUntilReady();
+    await bob.waitUntilReady();
+    final owner = await alice.fetchOwner();
+    expect(owner.longName, 'UpChat Alice $tag');
+    expect(owner.shortName, 'ALI');
+    expect(alice.myNode!.user!.shortName, 'ALI');
+  }, skip: skip, timeout: liveTimeout);
+
+  test('nodes discover each other over the mesh', () async {
+    // Ask each other for node info so names propagate quickly.
+    await alice.requestNodeInfo(broadcastAddr);
+    await bob.requestNodeInfo(broadcastAddr);
+    await waitFor<void>(alice.changes, (_) => alice.nodes[bob.myNodeNum]?.user?.shortName == 'BOB');
+    await waitFor<void>(bob.changes, (_) => bob.nodes[alice.myNodeNum]?.user?.shortName == 'ALI');
+  }, skip: skip, timeout: liveTimeout);
+
+  test('channel message reaches the other node', () async {
+    final text = 'Bonjour le maillage $tag 👋';
+    final received = waitFor(bob.messages, (m) => m.text == text);
+    final sent = await alice.sendText(text);
+    expect(sent.outgoing, isTrue);
+    final got = await received;
+    expect(got.from, alice.myNodeNum);
+    expect(got.isDirect, isFalse);
+    expect(got.channel, 0);
+    expect(got.outgoing, isFalse);
+    expect(got.conversation(bob.myNodeNum), ConversationKey.channel(0));
+    // The radio accepted it into its queue.
+    expect(sent.status, isNot(MessageStatus.queued));
+  }, skip: skip, timeout: liveTimeout);
+
+  test('direct message gets a definitive answer from the recipient radio', () async {
+    // On real LoRa radios direct messages are end-to-end encrypted with the
+    // recipient's public key and acknowledged by it. The simulated firmware
+    // used in this lab answers NO_CHANNEL to direct messages once both nodes
+    // know each other's key (the official Python client gets the same NAK).
+    // What we verify here: UpChat sends the DM, the recipient radio answers,
+    // and UpChat turns that answer into a final status with the radio's
+    // reason, instead of leaving the message pending forever.
+    final text = 'Message privé $tag';
+    final bobGot = Completer<MeshMessage>();
+    final sub = bob.messages.where((m) => m.text == text).listen(bobGot.complete);
+    final sent = await alice.sendText(text, to: bob.myNodeNum);
+    expect(sent.isDirect, isTrue);
+    if (sent.status != MessageStatus.delivered && sent.status != MessageStatus.failed) {
+      await waitFor(
+        alice.statusUpdates,
+        (m) => m.packetId == sent.packetId &&
+            (m.status == MessageStatus.delivered || m.status == MessageStatus.failed),
+      );
+    }
+    if (sent.status == MessageStatus.delivered) {
+      final got = await bobGot.future.timeout(const Duration(seconds: 30));
+      expect(got.to, bob.myNodeNum);
+      expect(got.conversation(bob.myNodeNum), ConversationKey.direct(alice.myNodeNum));
+      expect(sent.error, isNull);
+    } else {
+      expect(sent.error, RoutingError.describe(RoutingError.noChannel));
+    }
+    await sub.cancel();
+    print('DM result in lab: ${sent.status.name} ${sent.error ?? ''}');
+  }, skip: skip, timeout: liveTimeout);
+
+  test('channel reply in the other direction', () async {
+    final text = 'Bien reçu $tag';
+    final received = waitFor(alice.messages, (m) => m.text == text);
+    await bob.sendText(text);
+    final got = await received;
+    expect(got.from, bob.myNodeNum);
+    expect(alice.nodes[bob.myNodeNum]!.lastHeard, greaterThan(0));
+  }, skip: skip, timeout: liveTimeout);
+
+  test('burst of messages is paced so the firmware accepts all of them', () async {
+    final texts = [for (var i = 0; i < 3; i++) 'Rafale $i $tag'];
+    final got = <String>{};
+    final sub = bob.messages.where((m) => texts.contains(m.text)).listen((m) => got.add(m.text));
+    for (final t in texts) {
+      await alice.sendText(t);
+    }
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (got.length < texts.length && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    await sub.cancel();
+    expect(got, texts.toSet());
+  }, skip: skip, timeout: liveTimeout);
+
+  test('traceroute finds the other node', () async {
+    final r = await alice.traceRoute(bob.myNodeNum);
+    expect(r.destination, bob.myNodeNum);
+    expect(r.towards, isEmpty); // direct neighbours
+  }, skip: skip, timeout: liveTimeout);
+
+  test('add a private channel, read it back, then remove it', () async {
+    final psk = List<int>.generate(32, (i) => Random.secure().nextInt(256));
+    final ch = MeshChannel(
+      index: 1,
+      role: ChannelRole.secondary,
+      settings: ChannelSettings(name: 'Test$tag'.substring(0, 10), psk: Uint8ListCompat.from(psk)),
+    );
+    await alice.setChannel(ch);
+    final back = await alice.fetchChannel(1);
+    expect(back.role, ChannelRole.secondary);
+    expect(back.settings.name, ch.settings.name);
+    expect(back.settings.psk, psk);
+    expect(alice.exportChannelSet().settings, hasLength(2));
+
+    await alice.setChannel(MeshChannel(index: 1, role: ChannelRole.disabled));
+    final removed = await alice.fetchChannel(1);
+    expect(removed.isEnabled, isFalse);
+  }, skip: skip, timeout: liveTimeout);
+
+  test('message size limit is enforced before reaching the radio', () {
+    expect(MeshClient.validateText('é' * 101), contains('trop long'));
+    expect(MeshClient.validateText('   '), isNotNull);
+    expect(() => alice.sendText('x' * 201), throwsArgumentError);
+  }, skip: skip, timeout: liveTimeout);
+
+  test('clean disconnect then reconnect', () async {
+    await bob.disconnect();
+    expect(bob.state, RadioConnectionState.disconnected);
+    await bob.connect(() => TcpRadioLink.parse(b!)).timeout(const Duration(seconds: 60));
+    expect(bob.state, RadioConnectionState.ready);
+    expect(bob.nodes.containsKey(alice.myNodeNum), isTrue);
+  }, skip: skip, timeout: liveTimeout);
+
+  test('unreachable radio fails with a readable error', () async {
+    final c = MeshClient(autoReconnect: false);
+    await expectLater(
+      c.connect(() => TcpRadioLink('127.0.0.1', port: 1, connectTimeout: const Duration(seconds: 2))),
+      throwsA(predicate((e) => e.toString().contains('127.0.0.1'))),
+    );
+    expect(c.state, RadioConnectionState.failed);
+    await c.dispose();
+  }, skip: skip, timeout: liveTimeout);
+}
+
+class Uint8ListCompat {
+  static Uint8List from(List<int> l) => Uint8List.fromList(l);
+}

@@ -1,6 +1,0 @@
-flutter_launcher_icons:
-  android: true
-  ios: false
-  image_path: assets/upchat_mark.png
-  adaptive_icon_background: '#EEF6FC'
-  adaptive_icon_foreground: assets/upchat_mark_adaptive.png
