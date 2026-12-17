@@ -31,7 +31,10 @@ jobs:
           SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager -perm -u+x | head -1)
           if [ -z "$SDKMANAGER" ]; then echo "sdkmanager introuvable dans ${ANDROID_HOME}"; exit 1; fi
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37" "build-tools;35.0.0" "ndk;28.2.13676358"
+          PLATFORM=$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'platforms;android-37[^ |]*' | sort -u | head -1)
+          [ -n "$PLATFORM" ] || { "$SDKMANAGER" --list 2>/dev/null | grep -E "platforms;" ; exit 1; }
+          echo "Plateforme : $PLATFORM"
+          "$SDKMANAGER" "$PLATFORM" "build-tools;35.0.0" "ndk;28.2.13676358" | tail -n 3
 
       - name: Inject fixed release keystore
         env:
