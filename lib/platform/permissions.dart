@@ -13,9 +13,15 @@ import 'package:permission_handler/permission_handler.dart';
 class Permissions {
   /// Bluetooth scan + connect (Android 12+), or location on Android ≤ 11
   /// where the system requires it to find Bluetooth devices.
-  static Future<bool> bluetooth(BuildContext context) async {
+  ///
+  /// With [phones], also to be found by other phones (phone-to-phone chat).
+  static Future<bool> bluetooth(BuildContext context, {bool phones = false}) async {
     if (kIsWeb || !Platform.isAndroid) return true;
-    final perms = <Permission>[Permission.bluetoothScan, Permission.bluetoothConnect];
+    final perms = <Permission>[
+      Permission.bluetoothScan,
+      Permission.bluetoothConnect,
+      if (phones) Permission.bluetoothAdvertise,
+    ];
     final legacy = await _isLegacyBluetooth();
     if (legacy) {
       perms
@@ -29,11 +35,15 @@ class Permissions {
     final go = await _explain(
       context,
       icon: Icons.bluetooth_searching,
-      title: 'Trouver ta radio en Bluetooth',
+      title: phones ? 'Discuter avec les téléphones proches' : 'Trouver ta radio en Bluetooth',
       reason: legacy
           ? 'Android demande la localisation pour trouver les appareils Bluetooth proches. UpChat ne l’enregistre pas.'
-          : 'UpChat a besoin du Bluetooth pour trouver ta radio et lui parler.',
-      alternative: 'Sans Bluetooth, tu peux relier une radio par Wi‑Fi.',
+          : phones
+              ? 'UpChat utilise le Bluetooth pour trouver les téléphones proches et se faire trouver par eux.'
+              : 'UpChat a besoin du Bluetooth pour trouver ta radio et lui parler.',
+      alternative: phones
+          ? 'Sans Bluetooth, tu peux discuter à travers une radio.'
+          : 'Sans Bluetooth, tu peux relier une radio par Wi‑Fi.',
     );
     if (!go) return false;
     final result = await perms.request();
@@ -52,6 +62,15 @@ class Permissions {
     if (kIsWeb || !Platform.isAndroid) return true;
     if (await _isLegacyBluetooth()) return Permission.locationWhenInUse.isGranted;
     return await Permission.bluetoothConnect.isGranted;
+  }
+
+  /// True if the phone-to-phone permissions are already granted (no prompt).
+  static Future<bool> phonesAlreadyGranted() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    if (await _isLegacyBluetooth()) return Permission.locationWhenInUse.isGranted;
+    return await Permission.bluetoothConnect.isGranted &&
+        await Permission.bluetoothScan.isGranted &&
+        await Permission.bluetoothAdvertise.isGranted;
   }
 
   static Future<bool> location(BuildContext context, {required String reason, required String alternative}) async {

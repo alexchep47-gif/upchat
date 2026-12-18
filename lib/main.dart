@@ -11,6 +11,7 @@ import 'app/notifications.dart';
 import 'app/storage.dart';
 import 'app/theme_mode.dart';
 import 'app/update_service.dart';
+import 'phone_mesh/phone_mesh_controller.dart';
 import 'platform/background.dart';
 import 'platform/ble_link.dart';
 import 'platform/permissions.dart';
@@ -30,7 +31,17 @@ Future<void> main() async {
     bleLinkFactory: (address, name) => BleRadioLink(BleScanner.deviceFromAddress(address), name: name),
   );
   BackgroundKeeper.instance = BackgroundKeeper(controller)..start();
+  // Phone-to-phone chat (Android): back on at launch if it was on.
+  final phones = defaultTargetPlatform == TargetPlatform.android && !kIsWeb
+      ? PhoneMeshController(store: LocalStore.instance, notifier: notifier)
+      : null;
+  PhoneMeshController.instance = phones;
+  if (phones != null) BackgroundKeeper.instance!.attachPhones(phones);
   runApp(UpChatApp(controller: controller));
+  if (phones != null) {
+    unawaited(phones.load());
+    if (phones.enabled && await Permissions.phonesAlreadyGranted()) unawaited(phones.start());
+  }
   // Reconnect to the last radio only if Android already allowed it: no
   // permission prompt at launch.
   final kind = LocalStore.instance.setting<String>('radio_kind');
@@ -82,6 +93,7 @@ class _UpChatAppState extends State<UpChatApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     widget.controller.appInForeground = state == AppLifecycleState.resumed;
+    PhoneMeshController.instance?.appInForeground = state == AppLifecycleState.resumed;
     // Android may refuse the service while the app is in the background.
     if (state == AppLifecycleState.resumed) unawaited(BackgroundKeeper.instance?.sync());
   }

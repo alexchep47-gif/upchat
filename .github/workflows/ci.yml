@@ -41,6 +41,44 @@ jobs:
             echo "::error::Fichier secret versionné"; exit 1
           fi
 
+  bitchat:
+    name: Interopérabilité bitchat (code de référence)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BITCHAT_SHA: 7c4c015e09e15ee5d2ff1e9e1256249f0361bd5b
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+      - run: flutter pub get --enforce-lockfile
+      - name: Code de bitchat-android (version figée)
+        run: |
+          git init -q build/bitchat-android
+          cd build/bitchat-android
+          git fetch -q --depth 1 https://github.com/permissionlesstech/bitchat-android "$BITCHAT_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Compiler le décodeur de bitchat
+        working-directory: tool/bitchat_interop
+        run: gradle -q installDist
+      - name: Les paquets de bitchat lus par UpChat
+        run: |
+          # Fresh packets from bitchat's own encoder, not the committed copy.
+          tool/bitchat_interop/build/install/bitchat-interop/bin/bitchat-interop gen test/fixtures/bitchat_packets.json
+          flutter test test/phone_mesh --reporter expanded
+      - name: Les paquets d'UpChat lus par bitchat
+        run: tool/bitchat_interop/build/install/bitchat-interop/bin/bitchat-interop check build/upchat_packets.json
+
   pwa:
     name: PWA (navigateur réel, hors-ligne)
     runs-on: ubuntu-latest

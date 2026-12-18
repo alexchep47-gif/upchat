@@ -7,6 +7,8 @@
     <!-- Bluetooth Low Energy : trouver et piloter la radio LoRa (Android 12+). -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Téléphone à téléphone : s'annoncer aux autres téléphones (Android 12+). -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <!-- Android 9 à 11 : anciennes permissions Bluetooth (la recherche exige la localisation). -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
