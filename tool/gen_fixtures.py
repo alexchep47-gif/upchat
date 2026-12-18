@@ -4,7 +4,7 @@ Run: pip install meshtastic && python3 tool/gen_fixtures.py > test/fixtures/prot
 The Dart codec tests decode these bytes and must re-encode them identically.
 """
 import json
-from meshtastic.protobuf import mesh_pb2, channel_pb2, config_pb2, admin_pb2, telemetry_pb2, apponly_pb2, portnums_pb2
+from meshtastic.protobuf import mesh_pb2, channel_pb2, config_pb2, admin_pb2, telemetry_pb2, apponly_pb2, portnums_pb2, module_config_pb2
 
 fx = {}
 
@@ -62,4 +62,19 @@ add('waypoint', wp)
 add('waypoint_delete', mesh_pb2.Waypoint(id=0x1A2B3C4D, expire=1))
 add('admin_set_fixed_position', admin_pb2.AdminMessage(set_fixed_position=mesh_pb2.Position(latitude_i=38483000, longitude_i=115020000, time=1765970000)))
 add('admin_set_config_lora', admin_pb2.AdminMessage(set_config=config_pb2.Config(lora=lora)))
+# Module configs and the settings editor (block 1c).
+M = module_config_pb2.ModuleConfig
+add('admin_get_module_mqtt', admin_pb2.AdminMessage(get_module_config_request=admin_pb2.AdminMessage.MQTT_CONFIG))
+add('admin_get_module_neighbor', admin_pb2.AdminMessage(get_module_config_request=admin_pb2.AdminMessage.NEIGHBORINFO_CONFIG))
+telemetry = M.TelemetryConfig(device_update_interval=900, environment_measurement_enabled=True, environment_display_fahrenheit=False, power_screen_enabled=True)
+add('module_telemetry', M(telemetry=telemetry))
+add('admin_set_module_telemetry', admin_pb2.AdminMessage(set_module_config=M(telemetry=telemetry)))
+add('admin_response_module_neighbor', admin_pb2.AdminMessage(get_module_config_response=M(neighbor_info=M.NeighborInfoConfig(enabled=True, update_interval=14400, transmit_over_lora=True))))
+add('fromradio_module_mqtt', mesh_pb2.FromRadio(id=7, moduleConfig=M(mqtt=M.MQTTConfig(enabled=True, address='mqtt.example.org', username='u', encryption_enabled=True, map_reporting_enabled=True, map_report_settings=M.MapReportSettings(publish_interval_secs=3600, position_precision=13)))))
+pos = config_pb2.Config.PositionConfig(position_broadcast_secs=900, gps_mode=config_pb2.Config.PositionConfig.ENABLED, position_flags=811, rx_gpio=0, broadcast_smart_minimum_distance=100)
+add('config_position', config_pb2.Config(position=pos))
+pos_edited = config_pb2.Config.PositionConfig(); pos_edited.CopyFrom(pos)
+pos_edited.position_broadcast_secs = 1800; pos_edited.gps_mode = config_pb2.Config.PositionConfig.DISABLED; pos_edited.fixed_position = True
+add('config_position_edited', config_pb2.Config(position=pos_edited))
+add('config_lora_negative_power', config_pb2.Config(lora=config_pb2.Config.LoRaConfig(use_preset=True, region=3, tx_power=-3, frequency_offset=-1.5, hop_limit=3, tx_enabled=True)))
 print(json.dumps(fx, indent=1, sort_keys=True))

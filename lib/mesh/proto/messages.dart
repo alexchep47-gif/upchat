@@ -1206,6 +1206,10 @@ class AdminMessage {
   static AdminMessage setOwner(MeshUser user) => _one((w) => w.message(32, user.encode()));
   static AdminMessage setChannel(MeshChannel ch) => _one((w) => w.message(33, ch.encode()));
   static AdminMessage setConfig(MeshConfig cfg) => _one((w) => w.message(34, cfg.encode()));
+
+  /// [moduleType] is ModuleConfigType: the ModuleConfig member number - 1.
+  static AdminMessage getModuleConfig(int moduleType) => _one((w) => w.optionalUint(7, moduleType));
+  static AdminMessage setModuleConfig(MeshConfig cfg) => _one((w) => w.message(35, cfg.encode()));
   static AdminMessage removeNode(int num) => _one((w) => w.optionalUint(38, num));
   static AdminMessage setFavorite(int num) => _one((w) => w.optionalUint(39, num));
   static AdminMessage removeFavorite(int num) => _one((w) => w.optionalUint(40, num));
@@ -1224,15 +1228,19 @@ class AdminMessage {
 
 /// Decoded admin response coming back from the radio.
 class AdminResponse {
-  AdminResponse({this.channel, this.owner, this.config});
+  AdminResponse({this.channel, this.owner, this.config, this.moduleConfig});
   final MeshChannel? channel;
   final MeshUser? owner;
   final MeshConfig? config;
+
+  /// A ModuleConfig: [MeshConfig.section] is the ModuleConfig member number.
+  final MeshConfig? moduleConfig;
 
   static AdminResponse decode(Uint8List data) {
     MeshChannel? ch;
     MeshUser? owner;
     MeshConfig? cfg;
+    MeshConfig? module;
     for (final f in ProtoReader(data).fields()) {
       switch (f.number) {
         case 2:
@@ -1241,9 +1249,11 @@ class AdminResponse {
           owner = MeshUser.decode(f.asBytes);
         case 6:
           cfg = MeshConfig.decode(f.asBytes);
+        case 8:
+          module = MeshConfig.decode(f.asBytes);
       }
     }
-    return AdminResponse(channel: ch, owner: owner, config: cfg);
+    return AdminResponse(channel: ch, owner: owner, config: cfg, moduleConfig: module);
   }
 }
 
@@ -1312,6 +1322,7 @@ class FromRadio {
     this.myInfo,
     this.nodeInfo,
     this.config,
+    this.moduleConfig,
     this.configCompleteId = 0,
     this.channel,
     this.queueStatus,
@@ -1325,6 +1336,7 @@ class FromRadio {
   final MyNodeInfo? myInfo;
   final NodeInfo? nodeInfo;
   final MeshConfig? config;
+  final MeshConfig? moduleConfig;
   final int configCompleteId;
   final MeshChannel? channel;
   final QueueStatus? queueStatus;
@@ -1352,7 +1364,7 @@ class FromRadio {
         case 8:
           return FromRadio._(kind: FromRadioKind.rebooted, id: id);
         case 9:
-          return FromRadio._(kind: FromRadioKind.moduleConfig, id: id);
+          return FromRadio._(kind: FromRadioKind.moduleConfig, id: id, moduleConfig: MeshConfig.decode(f.asBytes));
         case 10:
           return FromRadio._(kind: FromRadioKind.channel, id: id, channel: MeshChannel.decode(f.asBytes));
         case 11:

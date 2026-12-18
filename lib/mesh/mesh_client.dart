@@ -61,6 +61,9 @@ class MeshClient {
   final Map<int, MeshChannel> channels = {};
   final Map<int, MeshConfig> configs = {};
 
+  /// Module settings by ModuleConfig member number (MQTT = 1 … TAK = 16).
+  final Map<int, MeshConfig> moduleConfigs = {};
+
   /// Shared map points by id (deleted or expired ones are removed).
   final Map<int, Waypoint> waypoints = {};
 
@@ -321,6 +324,9 @@ class MeshClient {
       case FromRadioKind.config:
         final c = msg.config;
         if (c != null) configs[c.section] = c;
+      case FromRadioKind.moduleConfig:
+        final c = msg.moduleConfig;
+        if (c != null) moduleConfigs[c.section] = c;
       case FromRadioKind.metadata:
         metadata = msg.metadata;
       case FromRadioKind.configComplete:
@@ -680,6 +686,17 @@ class MeshClient {
     return cfg;
   }
 
+  /// Reads one module's settings again from the radio ([section] is the
+  /// ModuleConfig member number).
+  Future<MeshConfig> fetchModuleConfig(int section) async {
+    final r = await _admin(AdminMessage.getModuleConfig(section - 1), expectResponse: true);
+    final cfg = r?.moduleConfig;
+    if (cfg == null) throw RadioLinkException('Réponse de module vide');
+    moduleConfigs[cfg.section] = cfg;
+    _changeCtrl.add(null);
+    return cfg;
+  }
+
   Future<MeshChannel> fetchChannel(int index) async {
     final r = await _admin(AdminMessage.getChannel(index), expectResponse: true);
     final ch = r?.channel;
@@ -727,7 +744,11 @@ class MeshClient {
   }
 
   /// Writes several settings as one transaction (one radio reboot at most).
-  Future<void> applySettings({List<MeshConfig> configs = const [], List<MeshChannel> channels = const []}) async {
+  Future<void> applySettings({
+    List<MeshConfig> configs = const [],
+    List<MeshConfig> moduleConfigs = const [],
+    List<MeshChannel> channels = const [],
+  }) async {
     await _admin(AdminMessage.beginEditSettings());
     for (final ch in channels) {
       await setChannel(ch);
@@ -736,8 +757,12 @@ class MeshClient {
       await _admin(AdminMessage.setConfig(c));
       this.configs[c.section] = c;
     }
+    for (final c in moduleConfigs) {
+      await _admin(AdminMessage.setModuleConfig(c));
+      this.moduleConfigs[c.section] = c;
+    }
     await _admin(AdminMessage.commitEditSettings());
-    if (configs.isNotEmpty) _expectReboot();
+    if (configs.isNotEmpty || moduleConfigs.isNotEmpty) _expectReboot();
     _changeCtrl.add(null);
   }
 

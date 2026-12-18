@@ -10,6 +10,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:upchat/app/mesh_controller.dart';
+import 'package:upchat/app/settings_schema.dart';
 import 'package:upchat/app/theme_mode.dart';
 import 'package:upchat/app/update_service.dart';
 import 'package:upchat/mesh/mesh_client.dart';
@@ -24,6 +25,7 @@ import 'package:upchat/ui/find_screen.dart';
 import 'package:upchat/ui/map_screen.dart';
 import 'package:upchat/ui/node_detail_screen.dart';
 import 'package:upchat/ui/waypoint_sheets.dart';
+import 'package:upchat/ui/radio_settings_screen.dart';
 import 'package:upchat/ui/theme.dart';
 import 'package:upchat/ui/update_row.dart';
 
@@ -165,6 +167,26 @@ void main() {
     await _save(tester, null, '$out/08-radio-sombre.png');
 
     await shoot(tester, '09-noeud-detail', NodeDetailScreen(nodeNum: bob.myNodeNum));
+
+    // Every radio setting, read from the real radio during the handshake.
+    await shoot(tester, '21-reglages-radio', const RadioSettingsScreen());
+    await shoot(tester, '22-reglages-appareil', SectionSettingsScreen(section: sectionByKey('config-1')!), mode: ThemeMode.dark);
+    await tester.ensureVisible(find.byKey(const Key('settings-advanced')));
+    await _settle(tester);
+    await tester.tap(find.byKey(const Key('settings-advanced')));
+    await _settle(tester);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -900));
+    await _settle(tester);
+    await _save(tester, null, '$out/22-reglages-appareil.png');
+    await shoot(tester, '23-reglages-telemetrie', SectionSettingsScreen(section: sectionByKey('module-6')!));
+    await shoot(tester, '24-choix-region', SectionSettingsScreen(section: sectionByKey('config-6')!));
+    await tester.tap(find.byKey(const Key('field-7')));
+    await _settle(tester);
+    await _save(tester, null, '$out/24-choix-region.png');
+    await shoot(tester, '25-valeur', SectionSettingsScreen(section: sectionByKey('module-10')!), mode: ThemeMode.dark);
+    await tester.tap(find.byKey(const Key('field-2')));
+    await _settle(tester);
+    await _save(tester, null, '$out/25-valeur.png');
 
     // Conversation tools: long press, reply in progress, details, options.
     final chat = ConversationKey.channel(0);

@@ -6,6 +6,36 @@ import 'dart:typed_data';
 /// Only the primitives used by the mesh radio API are implemented:
 /// varint, zigzag, fixed32, float, length-delimited. Unknown fields are
 /// skipped when decoding so newer firmware never breaks the app.
+/// On the web Dart ints are JavaScript numbers: bit operations work on 32 bits
+/// only. Varints are then read to their low 32 bits, which is all this app
+/// needs (node numbers, ids, enums, int32 and uint32 settings).
+const bool _onWeb = identical(0, 0.0);
+
+/// Appends [value] (non-negative) as a varint.
+void writeVarint(BytesBuilder out, int value) {
+  var v = value;
+  while (v >= 0x80) {
+    out.addByte((v & 0x7f) | 0x80);
+    v = _onWeb ? v ~/ 128 : v >>> 7;
+  }
+  out.addByte(v);
+}
+
+/// Appends a negative int32 the way protobuf does: sign-extended to 64 bits,
+/// so always 10 bytes. Written byte by byte so it is exact on the web too.
+void writeNegativeInt32(BytesBuilder out, int value) {
+  assert(value < 0 && value >= -0x80000000);
+  final low = value & 0xFFFFFFFF; // the two's complement low 32 bits
+  out
+    ..addByte((low & 0x7f) | 0x80)
+    ..addByte(((low >> 7) & 0x7f) | 0x80)
+    ..addByte(((low >> 14) & 0x7f) | 0x80)
+    ..addByte(((low >> 21) & 0x7f) | 0x80)
+    // bits 28-31 of the low half, then three 1 bits of the high half
+    ..addByte(((low >> 28) & 0x0f) | 0x70 | 0x80)
+    ..add(const [0xff, 0xff, 0xff, 0xff, 0x01]);
+}
+
 class WireType {
   static const int varint = 0;
   static const int fixed64 = 1;
@@ -19,17 +49,24 @@ class ProtoWriter {
   Uint8List toBytes() => _out.toBytes();
 
   void _rawVarint(int value) {
-    // Dart ints are 64-bit; treat as unsigned 64-bit for encoding.
-    var v = value;
-    while (true) {
-      final byte = v & 0x7f;
-      v = v >>> 7;
-      if (v == 0) {
-        _out.addByte(byte);
-        return;
-      }
-      _out.addByte(byte | 0x80);
+    if (value < 0 && value >= -0x80000000) {
+      writeNegativeInt32(_out, value);
+      return;
     }
+    if (value < 0) {
+      // A 64-bit value with the top bit set (native platforms only).
+      var v = value;
+      while (true) {
+        final byte = v & 0x7f;
+        v = v >>> 7;
+        if (v == 0) {
+          _out.addByte(byte);
+          return;
+        }
+        _out.addByte(byte | 0x80);
+      }
+    }
+    writeVarint(_out, value);
   }
 
   void _tag(int field, int wireType) => _rawVarint((field << 3) | wireType);
@@ -45,7 +82,7 @@ class ProtoWriter {
   void int32(int field, int? value) {
     if (value == null || value == 0) return;
     _tag(field, WireType.varint);
-    _rawVarint(value < 0 ? value.toUnsigned(64) : value);
+    _rawVarint(value);
   }
 
   void sint32(int field, int? value) {
@@ -165,7 +202,13 @@ class ProtoReader {
         throw ProtoFormatException('truncated varint');
       }
       final byte = _data[_pos++];
-      if (shift < 64) {
+      if (_onWeb) {
+        if (shift < 28) {
+          result |= (byte & 0x7f) << shift;
+        } else if (shift == 28) {
+          result = (result | ((byte & 0x0f) << 28)).toUnsigned(32);
+        }
+      } else if (shift < 64) {
         result |= (byte & 0x7f) << shift;
       }
       if (byte & 0x80 == 0) return result;
@@ -173,6 +216,9 @@ class ProtoReader {
       if (shift > 70) throw ProtoFormatException('varint too long');
     }
   }
+
+  /// Offset of the next field: right after the field last yielded by [fields].
+  int get position => _pos;
 
   /// Iterates every field in the buffer.
   Iterable<ProtoField> fields() sync* {
@@ -186,7 +232,10 @@ class ProtoReader {
           yield ProtoField(number, wire, _readVarint());
         case WireType.fixed64:
           if (_pos + 8 > _data.length) throw ProtoFormatException('truncated fixed64');
-          final v = ByteData.sublistView(_data, _pos, _pos + 8).getUint64(0, Endian.little);
+          final bd = ByteData.sublistView(_data, _pos, _pos + 8);
+          final low = bd.getUint32(0, Endian.little);
+          // getUint64 does not exist on the web: keep the low half there.
+          final v = _onWeb ? low : (bd.getUint32(4, Endian.little) << 32) | low;
           _pos += 8;
           yield ProtoField(number, wire, v);
         case WireType.lengthDelimited:

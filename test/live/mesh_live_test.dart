@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:upchat/app/mesh_controller.dart';
 import 'package:upchat/mesh/mesh_client.dart';
 import 'package:upchat/mesh/models.dart';
+import 'package:upchat/mesh/proto/config_fields.dart';
 import 'package:upchat/mesh/proto/messages.dart';
 import 'package:upchat/mesh/state/connection_machine.dart';
 import 'package:upchat/mesh/state/message_status.dart';
@@ -261,6 +262,44 @@ void main() {
     expect(MeshClient.validateText('é' * 101), contains('trop long'));
     expect(MeshClient.validateText('   '), isNotNull);
     expect(() => alice.sendText('x' * 201), throwsArgumentError);
+  }, skip: skip, timeout: liveTimeout);
+
+  test('module and radio settings: change, survive the reboot, read back, restore', () async {
+    // The handshake brings the module settings too.
+    expect(alice.moduleConfigs.keys, containsAll([1, 6, 10]), reason: 'MQTT, telemetry, neighbor info');
+
+    final telemetry = await alice.fetchModuleConfig(6);
+    final position = await alice.fetchConfig(2);
+    final t = ConfigFields(telemetry.raw);
+    final p = ConfigFields(position.raw);
+    final interval = 1800 + Random().nextInt(600);
+    final broadcast = 3600 + Random().nextInt(600);
+    t.setUint(1, interval); // device metrics interval
+    p.setUint(1, broadcast); // position broadcast interval
+
+    Future<void> applyAndWait(List<MeshConfig> configs, List<MeshConfig> modules) async {
+      final down = alice.stateChanges.firstWhere((s) => s == RadioConnectionState.failed);
+      await alice.applySettings(configs: configs, moduleConfigs: modules);
+      // The firmware may restart to apply them: wait for it, then for the reconnection.
+      await down.timeout(const Duration(seconds: 25), onTimeout: () => RadioConnectionState.ready);
+      await alice.waitUntilReady();
+    }
+
+    await applyAndWait([MeshConfig(2, p.encode())], [MeshConfig(6, t.encode())]);
+
+    final t2 = ConfigFields((await alice.fetchModuleConfig(6)).raw);
+    final p2 = ConfigFields((await alice.fetchConfig(2)).raw);
+    expect(t2.uint(1), interval);
+    expect(p2.uint(1), broadcast);
+    // Everything else came back exactly as it was.
+    t2.setUint(1, ConfigFields(telemetry.raw).uint(1));
+    p2.setUint(1, ConfigFields(position.raw).uint(1));
+    expect(t2.encode(), ConfigFields(telemetry.raw).encode());
+    expect(p2.encode(), ConfigFields(position.raw).encode());
+    expect(alice.moduleConfigs[6]!.raw, isNotEmpty);
+
+    await applyAndWait([position], [telemetry]);
+    expect(ConfigFields((await alice.fetchModuleConfig(6)).raw).uint(1), ConfigFields(telemetry.raw).uint(1));
   }, skip: skip, timeout: liveTimeout);
 
   test('clean disconnect then reconnect', () async {

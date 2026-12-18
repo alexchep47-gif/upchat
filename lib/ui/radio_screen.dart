@@ -13,6 +13,7 @@ import 'channels_screen.dart';
 import 'connect_screen.dart';
 import 'design/widgets.dart';
 import 'format.dart';
+import 'radio_settings_screen.dart';
 import 'theme.dart';
 import 'update_row.dart';
 
@@ -68,6 +69,14 @@ class RadioScreen extends StatelessWidget {
                   onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ChannelsScreen())),
                 ),
                 const _PositionTile(),
+                InsetRow(
+                  key: const Key('open-radio-settings'),
+                  icon: Icons.tune_rounded,
+                  iconColor: const Color(0xFF8E8E93),
+                  title: 'Tous les réglages',
+                  subtitle: 'Appareil, position, énergie, écran, Bluetooth, modules…',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RadioSettingsScreen())),
+                ),
               ],
             ),
           ],
