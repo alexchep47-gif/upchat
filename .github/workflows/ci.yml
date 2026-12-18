@@ -137,7 +137,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: flutter test integration_test/app_e2e_test.dart -d emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_B=10.0.2.2:4404 --reporter expanded
+          script: ./tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_B=10.0.2.2:4404
       - name: Journaux des radios
         if: always()
         run: |

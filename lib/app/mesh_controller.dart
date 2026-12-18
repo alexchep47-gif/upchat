@@ -16,6 +16,62 @@ import 'storage.dart';
 /// How the last radio was reached, to reconnect at next launch.
 enum RadioKind { bluetooth, network }
 
+/// A radio this phone has connected to, kept so the user can switch back to
+/// it in one tap.
+class SavedRadio {
+  SavedRadio({required this.kind, required this.address, required this.label, this.name, this.nodeNum, this.lastUsed});
+
+  final RadioKind kind;
+
+  /// Bluetooth address, or host:port on the network.
+  final String address;
+
+  /// How it was reached: "Bluetooth · name" or "Wi‑Fi · host".
+  final String label;
+
+  /// The radio's own name, once connected.
+  final String? name;
+  final int? nodeNum;
+  final DateTime? lastUsed;
+
+  String get id => '${kind.name}|$address';
+  String get title => (name == null || name!.isEmpty) ? label.replaceFirst(RegExp(r'^(Bluetooth|Wi‑Fi) · '), '') : name!;
+
+  SavedRadio copyWith({String? label, String? name, int? nodeNum, DateTime? lastUsed}) => SavedRadio(
+        kind: kind,
+        address: address,
+        label: label ?? this.label,
+        name: name ?? this.name,
+        nodeNum: nodeNum ?? this.nodeNum,
+        lastUsed: lastUsed ?? this.lastUsed,
+      );
+
+  Map<String, Object?> toJson() => {
+        'kind': kind.name,
+        'address': address,
+        'label': label,
+        'name': name,
+        'nodeNum': nodeNum,
+        'lastUsed': lastUsed?.millisecondsSinceEpoch,
+      };
+
+  static SavedRadio? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final kind = RadioKind.values.where((k) => k.name == raw['kind']).firstOrNull;
+    final address = raw['address'];
+    if (kind == null || address is! String || address.isEmpty) return null;
+    final used = raw['lastUsed'];
+    return SavedRadio(
+      kind: kind,
+      address: address,
+      label: raw['label'] as String? ?? address,
+      name: raw['name'] as String?,
+      nodeNum: raw['nodeNum'] as int?,
+      lastUsed: used is int ? DateTime.fromMillisecondsSinceEpoch(used) : null,
+    );
+  }
+}
+
 class ConversationSummary {
   ConversationSummary({required this.key, required this.title, this.last, this.unread = 0});
   final String key;
@@ -53,6 +109,14 @@ class MeshController extends ChangeNotifier {
   final List<StreamSubscription<dynamic>> _subs = [];
   final Map<String, List<MeshMessage>> _threads = {};
   final Map<String, int> _unread = {};
+  int? _historyOf;
+
+  /// Changes each time the user picks another radio: work started for the
+  /// previous one must not touch the screen once it finishes.
+  int _radioGeneration = 0;
+
+  /// The radio whose discussions are loaded, or null while switching.
+  int? get historyRadio => _historyOf;
   String? openConversation;
   String? lastNotice;
   bool appInForeground = true;
@@ -65,6 +129,62 @@ class MeshController extends ChangeNotifier {
   String? get error => client.lastError;
 
   String? get savedRadioLabel => store?.setting<String>('radio_label');
+
+  /// Radios already used on this phone, most recent first.
+  List<SavedRadio> get savedRadios {
+    final raw = store?.setting<List<dynamic>>('radios');
+    final list = <SavedRadio>[
+      for (final r in raw ?? const []) ?SavedRadio.fromJson(r),
+    ];
+    if (raw == null) {
+      // Before the list existed only the last radio was kept.
+      final kind = RadioKind.values.where((k) => k.name == store?.setting<String>('radio_kind')).firstOrNull;
+      final address = store?.setting<String>('radio_address');
+      if (kind != null && address != null) {
+        list.add(SavedRadio(kind: kind, address: address, label: savedRadioLabel ?? address));
+      }
+    }
+    list.sort((a, b) => (b.lastUsed?.millisecondsSinceEpoch ?? 0).compareTo(a.lastUsed?.millisecondsSinceEpoch ?? 0));
+    return list;
+  }
+
+  /// Id of the radio in use (or last used), as [SavedRadio.id].
+  String? get currentRadioId {
+    final kind = store?.setting<String>('radio_kind');
+    final address = store?.setting<String>('radio_address');
+    return kind == null || address == null ? null : '$kind|$address';
+  }
+
+  Future<void> _saveRadios(List<SavedRadio> radios) async {
+    await store?.setSetting('radios', [for (final r in radios) r.toJson()]);
+    notifyListeners();
+  }
+
+  Future<void> _updateRadio(String id, SavedRadio Function(SavedRadio r) change) async {
+    final list = savedRadios;
+    final i = list.indexWhere((r) => r.id == id);
+    if (i < 0) return;
+    list[i] = change(list[i]);
+    await _saveRadios(list);
+  }
+
+  /// Switches to a saved radio (disconnecting the current one first).
+  Future<void> connectSaved(SavedRadio radio) async {
+    if (radio.kind == RadioKind.network) {
+      await connectNetwork(radio.address);
+    } else {
+      await connectBluetooth(radio.address, radio.label.replaceFirst('Bluetooth · ', ''));
+    }
+  }
+
+  /// Removes a radio from the list; disconnects it if it is the one in use.
+  Future<void> forgetSaved(SavedRadio radio) async {
+    if (radio.id == currentRadioId) {
+      await forgetRadio();
+    }
+    await _saveRadios(savedRadios.where((r) => r.id != radio.id).toList());
+  }
+
 
   // ======================================================================
   // Connection
@@ -101,9 +221,26 @@ class MeshController extends ChangeNotifier {
   }
 
   Future<void> _remember(RadioKind kind, String address, String label) async {
+    final list = savedRadios;
+    if ('${kind.name}|$address' != currentRadioId) {
+      // Another radio: its discussions replace the previous one's at once.
+      _threads.clear();
+      _unread.clear();
+      _historyOf = null;
+      _radioGeneration++;
+    }
     await store?.setSetting('radio_kind', kind.name);
     await store?.setSetting('radio_address', address);
     await store?.setSetting('radio_label', label);
+    final id = '${kind.name}|$address';
+    final i = list.indexWhere((r) => r.id == id);
+    final now = DateTime.now();
+    if (i < 0) {
+      list.add(SavedRadio(kind: kind, address: address, label: label, lastUsed: now));
+    } else {
+      list[i] = list[i].copyWith(label: label, lastUsed: now);
+    }
+    await _saveRadios(list);
   }
 
   Future<void> disconnect() => client.disconnect();
@@ -118,6 +255,13 @@ class MeshController extends ChangeNotifier {
 
   Future<void> _onState(RadioConnectionState s) async {
     if (s == RadioConnectionState.ready) {
+      // Read now: a switch to another radio may start while this awaits.
+      final id = currentRadioId;
+      final num = myNum;
+      final name = client.myNode?.longName;
+      if (id != null) {
+        await _updateRadio(id, (r) => r.copyWith(nodeNum: num, name: name));
+      }
       await _openHistory();
       unawaited(client.syncTime().catchError((_) {}));
       // Ask for notifications once, right after the first successful
@@ -130,10 +274,39 @@ class MeshController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Messages sent or received before this radio's history was open, with
+  /// the radio they belong to: written once it is.
+  final Map<String, (int, MeshMessage)> _unsaved = {};
+
+  void _persist(MeshMessage m) {
+    final st = store;
+    if (st == null) return;
+    // A sent message belongs to the radio that sent it, even when its status
+    // changes after a switch to another radio.
+    final owner = m.outgoing && m.from != 0 ? m.from : myNum;
+    if (st.openRadioNum == owner) {
+      unawaited(st.saveMessage(m));
+    } else {
+      _unsaved[m.key] = (owner, m);
+      // Kept until that radio's history is open again; bounded.
+      if (_unsaved.length > 500) _unsaved.remove(_unsaved.keys.first);
+    }
+  }
+
   Future<void> _openHistory() async {
     final st = store;
     if (st == null) return;
-    await st.openRadio(myNum);
+    final num = myNum;
+    final generation = _radioGeneration;
+    await st.openRadio(num);
+    if (generation != _radioGeneration) return; // another radio was picked meanwhile
+    for (final e in _unsaved.entries.toList()) {
+      if (e.value.$1 != num) continue;
+      _unsaved.remove(e.key);
+      await st.saveMessage(e.value.$2);
+    }
+    if (_historyOf != myNum) _unread.clear();
+    _historyOf = myNum;
     _threads.clear();
     for (final m in st.loadMessages()) {
       _threads.putIfAbsent(m.conversation(myNum), () => []).add(m);
@@ -210,7 +383,7 @@ class MeshController extends ChangeNotifier {
     final list = _threads.putIfAbsent(key, () => []);
     if (list.any((e) => e.key == m.key)) return; // duplicate delivery
     list.add(m);
-    unawaited(store?.saveMessage(m));
+    _persist(m);
     if (!m.outgoing) {
       if (openConversation != key || !appInForeground) {
         _unread[key] = (_unread[key] ?? 0) + 1;
@@ -229,7 +402,7 @@ class MeshController extends ChangeNotifier {
   }
 
   void _onStatus(MeshMessage m) {
-    unawaited(store?.saveMessage(m));
+    _persist(m);
     notifyListeners();
   }
 

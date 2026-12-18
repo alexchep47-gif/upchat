@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icon: a radio mast with waves (white, as Android requires). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,10.5a1.5,1.5 0,1 0,0.01 0zM11,13h2l2.5,9h-2l-0.55,-2h-1.9l-0.55,2h-2zM11.6,18h0.8l-0.4,-1.5zM7.05,6.05l1.41,1.41a5,5 0,0 0,0 7.08l-1.41,1.41a7,7 0,0 1,0 -9.9zM16.95,6.05a7,7 0,0 1,0 9.9l-1.41,-1.41a5,5 0,0 0,0 -7.08zM4.22,3.22l1.42,1.42a9,9 0,0 0,0 12.72l-1.42,1.42a11,11 0,0 1,0 -15.56zM19.78,3.22a11,11 0,0 1,0 15.56l-1.42,-1.42a9,9 0,0 0,0 -12.72z" />
+</vector>

@@ -3,7 +3,11 @@ package com.upchat.app
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -27,6 +31,12 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val main = Handler(Looper.getMainLooper())
 
+    // The app keeps running when this window is closed (see UpChatEngine).
+    override fun provideFlutterEngine(context: Context): FlutterEngine = UpChatEngine.get(context)
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
+    private val debuggable get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "upchat/platform")
@@ -40,6 +50,29 @@ class MainActivity : FlutterActivity() {
                     "appInfo" -> result.success(appInfo())
                     "updateDirectory" -> result.success(updateDirectory().path)
                     "installUpdate" -> installUpdate(call.argument<String>("path"), result)
+                    "backgroundShow" -> try {
+                        RadioService.show(applicationContext, call.argument<String>("title") ?: "UpChat", call.argument<String>("text") ?: "")
+                        result.success(true)
+                    } catch (e: Exception) {
+                        // Android refused (app in the background): try again when it comes back.
+                        result.success(false)
+                    }
+                    "backgroundHide" -> {
+                        RadioService.hide(applicationContext)
+                        result.success(null)
+                    }
+                    "batteryUnrestricted" -> result.success(batteryUnrestricted())
+                    "askBatteryUnrestricted" -> {
+                        askBatteryUnrestricted()
+                        result.success(null)
+                    }
+                    // Test hooks (debug builds only): what the background service shows,
+                    // and closing the window like a swipe away from the recent apps.
+                    "testBackgroundState" -> if (debuggable) result.success(backgroundState()) else result.notImplemented()
+                    "testCloseWindow" -> if (debuggable) {
+                        result.success(null)
+                        main.post { finishAndRemoveTask() }
+                    } else result.notImplemented()
                     else -> result.notImplemented()
                 }
             }
@@ -193,6 +226,34 @@ class MainActivity : FlutterActivity() {
         val addresses = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)
         val v4 = addresses.firstOrNull { it is java.net.Inet4Address } ?: addresses.firstOrNull()
         return v4?.hostAddress
+    }
+
+    private fun batteryUnrestricted(): Boolean =
+        (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isIgnoringBatteryOptimizations(packageName) ?: true
+
+    /** Android's own dialog: let UpChat run without battery restrictions. */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun askBatteryUnrestricted() {
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+        try {
+            startActivity(direct)
+        } catch (_: ActivityNotFoundException) {
+            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) {}
+        }
+    }
+
+    private fun backgroundState(): Map<String, Any?> {
+        val manager = getSystemService(NotificationManager::class.java)
+        val shown = manager?.activeNotifications.orEmpty().map {
+            mapOf(
+                "id" to it.id,
+                "channel" to it.notification.channelId,
+                "title" to it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+                "text" to it.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+                "foreground" to ((it.notification.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0),
+            )
+        }
+        return mapOf("serviceRunning" to (RadioService.running != null), "notifications" to shown)
     }
 
     private fun appInfo(): Map<String, Any> {

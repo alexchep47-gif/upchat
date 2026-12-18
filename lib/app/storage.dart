@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
@@ -33,6 +34,15 @@ class LocalStore {
     _settings = await Hive.openBox<dynamic>('settings', encryptionCipher: _cipher);
   }
 
+  /// Same storage in a plain folder with a fixed key, for tests on a computer
+  /// (no Android keystore there).
+  @visibleForTesting
+  Future<void> initForTest(String directory) async {
+    Hive.init(directory);
+    _cipher = HiveAesCipher(List<int>.filled(32, 7));
+    _settings = await Hive.openBox<dynamic>('settings', encryptionCipher: _cipher);
+  }
+
   // ---- settings ----------------------------------------------------------
   T? setting<T>(String key) => _settings?.get(key) as T?;
   Future<void> setSetting(String key, Object? value) async {
@@ -46,9 +56,13 @@ class LocalStore {
   /// messages and node list.
   Future<void> openRadio(int myNodeNum) async {
     if (_radioNum == myNodeNum && _messages != null) return;
-    await _messages?.close();
-    await _nodes?.close();
-    await _waypoints?.close();
+    // Detach first: writes that arrive during the switch are dropped, not
+    // sent to a box being closed.
+    final old = [_messages, _nodes, _waypoints];
+    _messages = _nodes = _waypoints = null;
+    for (final box in old) {
+      await box?.close();
+    }
     final suffix = myNodeNum.toRadixString(16);
     _messages = await Hive.openBox<dynamic>('msgs_$suffix', encryptionCipher: _cipher);
     _nodes = await Hive.openBox<dynamic>('nodes_$suffix', encryptionCipher: _cipher);
@@ -57,6 +71,9 @@ class LocalStore {
   }
 
   bool get radioOpen => _messages != null;
+
+  /// Node number of the radio whose history is open, if any.
+  int? get openRadioNum => _messages != null ? _radioNum : null;
 
   List<MeshMessage> loadMessages() {
     final box = _messages;

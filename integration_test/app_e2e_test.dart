@@ -2,10 +2,14 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:upchat/main.dart' as app;
+import 'package:upchat/platform/background.dart';
 import 'package:upchat/mesh/mesh_client.dart';
+import 'package:upchat/mesh/models.dart';
+import 'package:upchat/mesh/state/connection_machine.dart';
 import 'package:upchat/mesh/transport/tcp_link.dart';
 
 /// Drives the real Android app on a device/emulator against two real radio
@@ -204,5 +208,82 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const Key('radio-disconnect')));
     await pumpUntil(tester, find.byKey(const Key('connection-state-disconnected')), what: 'déconnexion');
+
+    // 8. Reconnect in one tap from "Mes radios".
+    final saved = find.byKey(Key('saved-radio-network|$hostA'));
+    await pumpUntil(tester, saved, what: 'radio A dans « Mes radios »');
+    await tester.tap(saved);
+    await pumpUntil(tester, find.byKey(const Key('connection-state-ready')), what: 'reconnexion depuis la liste');
+
+    // 9. Closed app: the foreground service keeps the connection; a message
+    // sent meanwhile is stored and notified.
+    const platform = MethodChannel('upchat/platform');
+    Future<Map<Object?, Object?>> background() async =>
+        await platform.invokeMethod<Map<Object?, Object?>>('testBackgroundState') ?? const {};
+    List<Map<Object?, Object?>> shown(Map<Object?, Object?> s) =>
+        [for (final n in (s['notifications'] as List? ?? const [])) n as Map<Object?, Object?>];
+    Future<Map<Object?, Object?>> waitBackground(bool Function(Map<Object?, Object?> s) ok, String what) async {
+      final end = DateTime.now().add(const Duration(seconds: 60));
+      while (DateTime.now().isBefore(end)) {
+        final s = await background();
+        if (ok(s)) return s;
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      throw TimeoutException('$what — état : ${await background()}');
+    }
+
+    await waitBackground(
+      (s) => s['serviceRunning'] == true &&
+          shown(s).any((n) => n['channel'] == 'radio_link' && n['foreground'] == true &&
+              '${n['title']}'.startsWith('Connectée à')),
+      'notification « Connectée à … » du service',
+    );
+
+    final mesh = BackgroundKeeper.instance!.mesh;
+    await platform.invokeMethod<void>('testCloseWindow');
+    final closedBy = DateTime.now().add(const Duration(seconds: 20));
+    while (mesh.appInForeground && DateTime.now().isBefore(closedBy)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    expect(mesh.appInForeground, isFalse, reason: 'fenêtre fermée');
+    await Future<void>.delayed(const Duration(seconds: 3));
+
+    final whileClosed = 'Pendant que l’app est fermée $tag';
+    await bob.sendText(whileClosed);
+    final gotBy = DateTime.now().add(const Duration(minutes: 2));
+    final chat = ConversationKey.channel(0);
+    while (!mesh.thread(chat).any((m) => m.text == whileClosed) && DateTime.now().isBefore(gotBy)) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    expect(mesh.thread(chat).map((m) => m.text), contains(whileClosed), reason: 'reçu app fermée');
+    expect(mesh.state, RadioConnectionState.ready);
+    await waitBackground(
+      (s) => shown(s).any((n) => n['channel'] == 'mesh_messages' && n['text'] == whileClosed),
+      'notification du message reçu app fermée',
+    );
+    await waitBackground(
+      (s) => shown(s).any((n) => n['channel'] == 'radio_link' && '${n['text']}'.contains('non lu')),
+      'compte des non-lus dans la notification du service',
+    );
+
+    // Back to the app (the script reopens the window when asked).
+    debugPrint('UPCHAT_REOPEN');
+    final openBy = DateTime.now().add(const Duration(seconds: 60));
+    while (!mesh.appInForeground && DateTime.now().isBefore(openBy)) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    expect(mesh.appInForeground, isTrue, reason: 'fenêtre rouverte');
+    await settle(tester);
+    expect(mesh.state, RadioConnectionState.ready, reason: 'toujours connectée, sans reconnexion');
+
+    // 10. Disconnecting removes the service and its notification.
+    await tester.tap(find.byKey(const Key('tab-radio')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('radio-disconnect')));
+    await pumpUntil(tester, find.byKey(const Key('connection-state-disconnected')), what: 'déconnexion finale');
+    await waitBackground(
+      (s) => s['serviceRunning'] == false && !shown(s).any((n) => n['channel'] == 'radio_link'),
+      'service arrêté après déconnexion',
+    );
   });
 }

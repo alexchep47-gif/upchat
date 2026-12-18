@@ -14,6 +14,7 @@ import 'connect_screen.dart';
 import 'design/widgets.dart';
 import 'format.dart';
 import 'radio_settings_screen.dart';
+import 'saved_radios.dart';
 import 'theme.dart';
 import 'update_row.dart';
 
@@ -30,6 +31,7 @@ class RadioScreen extends StatelessWidget {
       slivers: [
         SliverList.list(children: [
           const _ConnectionCard(),
+          const SavedRadiosGroup(),
           if (ready && me != null) ...[
             InsetGroup(
               header: 'Ma radio',
@@ -80,6 +82,7 @@ class RadioScreen extends StatelessWidget {
               ],
             ),
           ],
+          const BackgroundGroup(),
           const _AppearanceGroup(),
           InsetGroup(
             header: 'Application',

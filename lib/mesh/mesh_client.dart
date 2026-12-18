@@ -315,7 +315,10 @@ class MeshClient {
     }
     switch (msg.kind) {
       case FromRadioKind.myInfo:
+        final previous = myInfo?.myNodeNum;
         myInfo = msg.myInfo;
+        // Another radio than last time: drop what belonged to the old one.
+        if (previous != null && previous != myInfo?.myNodeNum) _forgetRadioState();
       case FromRadioKind.nodeInfo:
         _mergeNodeInfo(msg.nodeInfo!);
       case FromRadioKind.channel:
@@ -675,6 +678,16 @@ class MeshClient {
       _adminWaiters.remove(id);
       throw RadioLinkException('La radio n’a pas répondu');
     });
+  }
+
+  void _forgetRadioState() {
+    metadata = null;
+    nodes.clear();
+    channels.clear();
+    configs.clear();
+    moduleConfigs.clear();
+    waypoints.clear();
+    waypointAuthors.clear();
   }
 
   Future<MeshConfig> fetchConfig(int section) async {

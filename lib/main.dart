@@ -11,6 +11,7 @@ import 'app/notifications.dart';
 import 'app/storage.dart';
 import 'app/theme_mode.dart';
 import 'app/update_service.dart';
+import 'platform/background.dart';
 import 'platform/ble_link.dart';
 import 'platform/permissions.dart';
 import 'ui/home_shell.dart';
@@ -28,6 +29,7 @@ Future<void> main() async {
     notifier: notifier,
     bleLinkFactory: (address, name) => BleRadioLink(BleScanner.deviceFromAddress(address), name: name),
   );
+  BackgroundKeeper.instance = BackgroundKeeper(controller)..start();
   runApp(UpChatApp(controller: controller));
   // Reconnect to the last radio only if Android already allowed it: no
   // permission prompt at launch.
@@ -80,6 +82,8 @@ class _UpChatAppState extends State<UpChatApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     widget.controller.appInForeground = state == AppLifecycleState.resumed;
+    // Android may refuse the service while the app is in the background.
+    if (state == AppLifecycleState.resumed) unawaited(BackgroundKeeper.instance?.sync());
   }
 
   @override
