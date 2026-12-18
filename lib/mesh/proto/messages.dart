@@ -382,6 +382,15 @@ class MeshPosition {
   final int time;
   final int satsInView;
   final int precisionBits;
+
+  /// How far the real spot may be from this one, in metres, when the sender
+  /// shared a rounded position (precision bits 1–31); null when exact or
+  /// unknown. The firmware snaps to a grid of 2^(32 − bits) × 1e-7 degrees.
+  double? get uncertaintyMeters {
+    if (precisionBits <= 0 || precisionBits >= 32) return null;
+    final cellDegrees = (1 << (32 - precisionBits)) * 1e-7;
+    return cellDegrees * 111320 / 2;
+  }
   final int? groundSpeed;
 
   double? get latitude => latitudeI == null ? null : latitudeI! * 1e-7;

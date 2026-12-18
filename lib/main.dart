@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import 'app/mesh_controller.dart';
@@ -17,6 +20,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await LocalStore.instance.init();
   await loadAppVersion();
+  await _setUpMapCache();
   final notifier = MessageNotifier();
   unawaited(notifier.init());
   final controller = MeshController(
@@ -31,6 +35,24 @@ Future<void> main() async {
   if (kind == RadioKind.network.name ||
       (kind == RadioKind.bluetooth.name && await Permissions.bluetoothAlreadyGranted())) {
     unawaited(controller.reconnectLast());
+  }
+}
+
+/// Keeps every map tile the user has looked at for 30 days, in app storage
+/// the system does not purge, so those areas still show without network.
+/// Only tiles actually viewed are stored: OpenStreetMap forbids bulk
+/// downloads.
+Future<void> _setUpMapCache() async {
+  if (kIsWeb) return;
+  try {
+    final dir = await getApplicationSupportDirectory();
+    BuiltInMapCachingProvider.getOrCreateInstance(
+      cacheDirectory: '${dir.path}/map_tiles',
+      maxCacheSize: 300 * 1000 * 1000,
+      overrideFreshAge: const Duration(days: 30),
+    );
+  } catch (_) {
+    // Without a cache the map still works online.
   }
 }
 

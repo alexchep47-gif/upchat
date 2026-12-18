@@ -109,6 +109,12 @@ class MeshClient {
   /// Every waypoint received or sent (deletions included, with a past expiry).
   Stream<Waypoint> get waypointUpdates => _waypointCtrl.stream;
 
+  final _heardCtrl = StreamController<HeardSample>.broadcast();
+
+  /// One sample per packet heard from another node: how strong it arrived.
+  /// Used to home in on a radio (fox hunt).
+  Stream<HeardSample> get heard => _heardCtrl.stream;
+
   void _fire(RadioConnectionEvent e) {
     final before = _machine.state;
     _machine.fire(e);
@@ -280,6 +286,7 @@ class MeshClient {
     await _changeCtrl.close();
     await _noticeCtrl.close();
     await _waypointCtrl.close();
+    await _heardCtrl.close();
   }
 
   void _abortWaiters(String reason) {
@@ -383,6 +390,17 @@ class MeshClient {
       final hops = p.hopsTravelled;
       if (hops != null) node.hopsAway = hops;
       node.viaMqtt = p.viaMqtt;
+      if (!_heardCtrl.isClosed) {
+        _heardCtrl.add(HeardSample(
+          node: p.from,
+          at: _clock(),
+          snr: p.rxSnr,
+          rssi: p.rxRssi == 0 ? null : p.rxRssi,
+          hops: hops,
+          port: p.decoded?.portnum ?? 0,
+          viaMqtt: p.viaMqtt,
+        ));
+      }
     }
   }
 
@@ -883,4 +901,45 @@ class MeshClient {
       ),
     ));
   }
+
+  /// Asks [dest] for its current position. Its radio answers with a
+  /// position packet if it has one and shares it.
+  Future<void> requestPosition(int dest, {int channel = 0}) async {
+    _requireReady();
+    final mine = myNode?.position;
+    await _sendPacket(MeshPacket(
+      to: dest,
+      channel: channel,
+      id: newPacketId(),
+      decoded: DataPayload(
+        portnum: PortNum.position,
+        payload: (mine != null && mine.isValid) ? mine.encode() : MeshPosition().encode(),
+        wantResponse: true,
+      ),
+    ));
+  }
+}
+
+/// How one packet from another node arrived at our radio.
+class HeardSample {
+  const HeardSample({
+    required this.node,
+    required this.at,
+    required this.snr,
+    this.rssi,
+    this.hops,
+    this.port = 0,
+    this.viaMqtt = false,
+  });
+  final int node;
+  final DateTime at;
+  final double snr;
+  final int? rssi;
+  final int? hops;
+  final int port;
+  final bool viaMqtt;
+
+  /// Heard straight from the radio, not relayed: the only kind whose
+  /// strength says how close it is.
+  bool get direct => hops == 0 && !viaMqtt;
 }

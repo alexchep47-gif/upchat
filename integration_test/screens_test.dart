@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -6,18 +7,23 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:upchat/app/mesh_controller.dart';
 import 'package:upchat/app/theme_mode.dart';
 import 'package:upchat/app/update_service.dart';
 import 'package:upchat/mesh/mesh_client.dart';
 import 'package:upchat/mesh/models.dart';
+import 'package:upchat/mesh/proto/messages.dart';
 import 'package:upchat/mesh/transport/tcp_link.dart';
 import 'package:upchat/platform/network_discovery.dart';
 import 'package:upchat/ui/chat_screen.dart';
 import 'package:upchat/ui/connect_screen.dart';
 import 'package:upchat/ui/home_shell.dart';
+import 'package:upchat/ui/find_screen.dart';
+import 'package:upchat/ui/map_screen.dart';
 import 'package:upchat/ui/node_detail_screen.dart';
+import 'package:upchat/ui/waypoint_sheets.dart';
 import 'package:upchat/ui/theme.dart';
 import 'package:upchat/ui/update_row.dart';
 
@@ -191,6 +197,67 @@ void main() {
     await _save(tester, null, '$out/16-options.png');
     await tester.runAsync(() => app.setWallpaper(chat, 0));
 
+    // Map points and fox hunt: real positions and points over the mesh.
+    late Waypoint bobPoint;
+    await tester.runAsync(() async {
+      await app.client.setFixedPosition(3.8480, 11.5021);
+      await bob.setFixedPosition(3.8536, 11.5103);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final pos = app.client.heard.firstWhere((h) => h.node == bob.myNodeNum && h.port == PortNum.position);
+      await app.client.requestPosition(bob.myNodeNum);
+      try {
+        await pos.timeout(const Duration(seconds: 30));
+      } on TimeoutException {
+        // The firmware may be in its 3 min quiet time: its broadcasts will do.
+      }
+      final arrives = app.client.waypointUpdates.firstWhere((w) => w.name == 'Point d’eau');
+      bobPoint = await bob.sendWaypoint(Waypoint(
+        id: bob.newWaypointId(),
+        latitudeI: 38560000,
+        longitudeI: 115060000,
+        name: 'Point d’eau',
+        description: 'Source potable, 50 m après le pont.',
+        icon: '💧'.runes.first,
+        expire: DateTime.now().add(const Duration(days: 1)).millisecondsSinceEpoch ~/ 1000,
+      ));
+      await arrives.timeout(const Duration(seconds: 60));
+      await app.saveWaypoint(latitude: 3.8450, longitude: 11.4990, name: 'Camp de base', emoji: '🏕', locked: true);
+    });
+    await shoot(tester, '17-carte-points', const HomeShell());
+    await tester.tap(find.byKey(const Key('tab-map')));
+    await _settle(tester);
+    await _save(tester, null, '$out/17-carte-points.png');
+    await shoot(tester, '18-point-fiche', Builder(builder: (context) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => showWaypointDetails(context, bobPoint));
+      return const MapScreen();
+    }));
+    await _settle(tester);
+    await _save(tester, null, '$out/18-point-fiche.png');
+    await shoot(tester, '19-point-nouveau', Builder(builder: (context) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => showWaypointEditor(context, at: const LatLng(3.8502, 11.5060)));
+      return const MapScreen();
+    }), mode: ThemeMode.dark);
+    await _settle(tester);
+    await tester.enterText(find.byKey(const Key('wp-name')), 'Refuge');
+    await tester.tap(find.byKey(const Key('wp-emoji-🏠')));
+    await _settle(tester);
+    await _save(tester, null, '$out/19-point-nouveau.png');
+    await shoot(tester, '20-trouver', FindScreen(nodeNum: bob.myNodeNum));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 4; i++) {
+        final got = app.client.messages.firstWhere((m) => m.text == 'Bip $i').timeout(const Duration(seconds: 60));
+        await bob.sendText('Bip $i');
+        await got;
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+      }
+    });
+    await _settle(tester);
+    await _save(tester, null, '$out/20-trouver.png');
+    await tester.runAsync(() async {
+      await app.client.removeFixedPosition();
+      await bob.removeFixedPosition();
+    });
+
     // Connect screen: Wi‑Fi search results (real), after disconnecting.
     await tester.runAsync(() => app.disconnect());
     await shoot(tester, '10-connexion-wifi', const ConnectScreen());
@@ -219,7 +286,7 @@ void main() {
       await bob.dispose();
       await app.client.dispose();
     });
-  }, skip: skip != null, timeout: const Timeout(Duration(minutes: 6)));
+  }, skip: skip != null, timeout: const Timeout(Duration(minutes: 9)));
 }
 
 class _Found extends NetworkRadioFinder {

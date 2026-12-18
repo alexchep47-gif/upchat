@@ -471,3 +471,19 @@ double haversine(double lat1, double lon1, double lat2, double lon2) {
   final a = sin(dLat / 2) * sin(dLat / 2) + cos(rad(lat1)) * cos(rad(lat2)) * sin(dLon / 2) * sin(dLon / 2);
   return 2 * r * asin(min(1, sqrt(a)));
 }
+
+/// Initial great-circle bearing from point 1 to point 2, 0–360° clockwise
+/// from north.
+double bearingDegrees(double lat1, double lon1, double lat2, double lon2) {
+  double rad(double d) => d * pi / 180;
+  final dLon = rad(lon2 - lon1);
+  final y = sin(dLon) * cos(rad(lat2));
+  final x = cos(rad(lat1)) * sin(rad(lat2)) - sin(rad(lat1)) * cos(rad(lat2)) * cos(dLon);
+  return (atan2(y, x) * 180 / pi + 360) % 360;
+}
+
+/// French 8-point compass label for a bearing: N, NE, E, SE, S, SO, O, NO.
+String compassPoint(double degrees) {
+  const points = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+  return points[((degrees % 360 + 360) % 360 / 45).round() % 8];
+}

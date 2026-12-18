@@ -4,6 +4,11 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -14,6 +19,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
@@ -37,6 +43,65 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "upchat/heading")
+            .setStreamHandler(HeadingStream())
+    }
+
+    /**
+     * Where the top of the phone points, in degrees from true north (from
+     * magnetic north when no position is given), from the rotation-vector
+     * sensor. Emits [heading, accuracy] where accuracy is 0 (unreliable) to 3.
+     */
+    private inner class HeadingStream : EventChannel.StreamHandler, SensorEventListener {
+        private var sink: EventChannel.EventSink? = null
+        private var declination = 0f
+        private var accuracy = 0
+        private var last = Float.NaN
+        private val matrix = FloatArray(9)
+        private val orientation = FloatArray(3)
+        private val sensors get() = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+
+        override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+            val sm = sensors
+            val sensor = sm?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            if (sm == null || sensor == null) {
+                events.error("NO_SENSOR", "Ce téléphone n’a pas de boussole.", null)
+                events.endOfStream()
+                return
+            }
+            val args = arguments as? Map<*, *>
+            val lat = (args?.get("lat") as? Number)?.toFloat()
+            val lon = (args?.get("lon") as? Number)?.toFloat()
+            declination = if (lat != null && lon != null) {
+                GeomagneticField(lat, lon, 0f, System.currentTimeMillis()).declination
+            } else 0f
+            sink = events
+            last = Float.NaN
+            sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+        }
+
+        override fun onCancel(arguments: Any?) {
+            sensors?.unregisterListener(this)
+            sink = null
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, value: Int) {
+            accuracy = value
+        }
+
+        override fun onSensorChanged(event: SensorEvent) {
+            SensorManager.getRotationMatrixFromVector(matrix, event.values)
+            SensorManager.getOrientation(matrix, orientation)
+            var deg = Math.toDegrees(orientation[0].toDouble()).toFloat() + declination
+            deg = ((deg % 360f) + 360f) % 360f
+            // Skip jitter below half a degree to spare the UI.
+            if (!last.isNaN()) {
+                val delta = Math.abs(((deg - last + 540f) % 360f) - 180f)
+                if (delta < 0.5f) return
+            }
+            last = deg
+            sink?.success(listOf(deg.toDouble(), accuracy))
+        }
     }
 
     /**

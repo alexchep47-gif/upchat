@@ -7,6 +7,7 @@ import '../mesh/proto/messages.dart';
 import 'chat_screen.dart';
 import 'design/glass.dart';
 import 'design/widgets.dart';
+import 'find_screen.dart';
 import 'format.dart';
 import 'theme.dart';
 
@@ -129,6 +130,14 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
                     onTap: _tracing || !mesh.isReady ? null : () => _trace(mesh),
                   ),
                   _ActionTile(
+                    key: const Key('node-find'),
+                    icon: Icons.explore_rounded,
+                    label: 'Trouver',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => FindScreen(nodeNum: node.num),
+                    )),
+                  ),
+                  _ActionTile(
                     icon: node.isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
                     label: node.isFavorite ? 'Favori' : 'Favoris',
                     onTap: !mesh.isReady
@@ -178,7 +187,7 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
 
 /// Round action tile under the avatar (message, route, favourite).
 class _ActionTile extends StatelessWidget {
-  const _ActionTile({required this.icon, required this.label, required this.onTap, this.busy = false});
+  const _ActionTile({super.key, required this.icon, required this.label, required this.onTap, this.busy = false});
   final IconData icon;
   final String label;
   final VoidCallback? onTap;

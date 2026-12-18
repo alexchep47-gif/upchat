@@ -202,6 +202,21 @@ void main() {
     expect(app.waypoints().map((w) => w.id), isNot(contains(sent.id)));
   }, skip: skip, timeout: liveTimeout);
 
+  test('asking a node for its position brings back its position and signal', () async {
+    await bob.setFixedPosition(3.8480, 11.5021);
+    addTearDown(() => bob.removeFixedPosition());
+    await Future<void>.delayed(const Duration(seconds: 2));
+    final answer = waitFor(alice.heard, (h) => h.node == bob.myNodeNum && h.port == PortNum.position);
+    await alice.requestPosition(bob.myNodeNum);
+    final h = await answer;
+    expect(h.at.difference(DateTime.now()).inSeconds.abs(), lessThan(120));
+    final pos = alice.nodes[bob.myNodeNum]?.position;
+    expect(pos?.isValid, isTrue);
+    // The primary channel shares positions rounded (precision bits), ~600 m.
+    expect(pos!.latitude, closeTo(3.8480, 0.02));
+    expect(pos.longitude, closeTo(11.5021, 0.02));
+  }, skip: skip, timeout: liveTimeout);
+
   test('burst of messages is paced so the firmware accepts all of them', () async {
     final texts = [for (var i = 0; i < 3; i++) 'Rafale $i $tag'];
     final got = <String>{};

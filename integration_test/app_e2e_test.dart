@@ -41,7 +41,8 @@ void main() {
   /// sheet may still be closing.
   Future<void> openActions(WidgetTester tester, Finder bubble, Key action) async {
     for (var attempt = 0; attempt < 4; attempt++) {
-      await tester.ensureVisible(bubble);
+      // Centre it: aligned to the top it would sit under the glass header.
+      await Scrollable.ensureVisible(tester.element(bubble), alignment: 0.5);
       await settle(tester);
       await tester.longPress(bubble, warnIfMissed: false);
       try {
