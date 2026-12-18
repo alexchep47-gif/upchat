@@ -267,9 +267,13 @@ void main() {
     );
 
     // Back to the app (the script reopens the window when asked).
-    debugPrint('UPCHAT_REOPEN');
     final openBy = DateTime.now().add(const Duration(seconds: 60));
+    var askedAt = DateTime(0);
     while (!mesh.appInForeground && DateTime.now().isBefore(openBy)) {
+      if (DateTime.now().difference(askedAt) > const Duration(seconds: 8)) {
+        debugPrint('UPCHAT_REOPEN');
+        askedAt = DateTime.now();
+      }
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
     expect(mesh.appInForeground, isTrue, reason: 'fenêtre rouverte');

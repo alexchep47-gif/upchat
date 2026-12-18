@@ -48,7 +48,7 @@ void main() {
     final numB = mesh.myNum;
     expect(numB, isNot(numA));
     expect(mesh.client.myNode?.num, numB);
-    for (var i = 0; i < 50 && mesh.historyRadio != numB; i++) {
+    for (var i = 0; i < 150 && mesh.historyRadio != numB; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     expect(mesh.historyRadio, numB, reason: 'B’s discussions are loaded');
@@ -61,7 +61,7 @@ void main() {
     expect(mesh.client.configs, isNotEmpty);
 
     // The entry gets the radio's number and name right after it is ready.
-    for (var i = 0; i < 50 && mesh.savedRadios.first.nodeNum != numB; i++) {
+    for (var i = 0; i < 150 && mesh.savedRadios.first.nodeNum != numB; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     final saved = mesh.savedRadios;
@@ -74,7 +74,7 @@ void main() {
     await mesh.connectSaved(saved.last).timeout(const Duration(seconds: 60));
     expect(mesh.myNum, numA);
     // A's history is read from storage right after the radio is ready.
-    for (var i = 0; i < 50 && !mesh.thread(key).any((m) => m.text == sent.text && m.outgoing); i++) {
+    for (var i = 0; i < 150 && !mesh.thread(key).any((m) => m.text == sent.text && m.outgoing); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     expect(

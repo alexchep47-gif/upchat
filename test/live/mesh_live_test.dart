@@ -98,7 +98,11 @@ void main() {
     expect(got.channel, 0);
     expect(got.outgoing, isFalse);
     expect(got.conversation(bob.myNodeNum), ConversationKey.channel(0));
-    // The radio accepted it into its queue.
+    // The radio accepted it into its queue. The other radio can hear the
+    // message before this one reports its queue, so wait for that report.
+    if (sent.status == MessageStatus.queued) {
+      await waitFor(alice.statusUpdates, (m) => m.key == sent.key && m.status != MessageStatus.queued);
+    }
     expect(sent.status, isNot(MessageStatus.queued));
   }, skip: skip, timeout: liveTimeout);
 

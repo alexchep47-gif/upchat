@@ -13,13 +13,14 @@ shift
 
 adb -s "$device" logcat -c || true
 (
-  adb -s "$device" logcat -v brief 2>/dev/null | while IFS= read -r line; do
-    case "$line" in
-      *UPCHAT_REOPEN*)
-        echo "Réouverture de la fenêtre demandée par le test"
-        adb -s "$device" shell am start -n com.upchat.app/.MainActivity >/dev/null || true
-        ;;
-    esac
+  # Poll the log rather than streaming it: a piped logcat can hold lines back.
+  while sleep 1; do
+    if adb -s "$device" logcat -d 2>/dev/null | grep -q UPCHAT_REOPEN; then
+      echo "Réouverture de la fenêtre demandée par le test"
+      adb -s "$device" logcat -c || true
+      adb -s "$device" shell am start -W -a android.intent.action.MAIN \
+        -c android.intent.category.LAUNCHER -n com.upchat.app/.MainActivity || true
+    fi
   done
 ) &
 watcher=$!
