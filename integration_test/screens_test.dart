@@ -102,18 +102,35 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 1500));
       }
 
-      Future<void> fromMe(String text) async {
+      Future<MeshMessage> fromMe(String text, {MeshMessage? replyTo}) async {
         final got = bob.messages.firstWhere((m) => m.text == text).timeout(const Duration(seconds: 60));
-        await app.send(ConversationKey.channel(0), text);
+        await app.send(ConversationKey.channel(0), text, replyTo: replyTo);
+        final seen = await got;
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        return seen;
+      }
+
+      Future<void> bobReacts(MeshMessage target, String emoji) async {
+        final got = app.client.messages.firstWhere((m) => m.emoji != 0 && m.text == emoji).timeout(const Duration(seconds: 60));
+        await bob.sendText(emoji, replyId: target.packetId, reaction: true);
+        await got;
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+
+      Future<void> bobReplies(MeshMessage target, String text) async {
+        final got = app.client.messages.firstWhere((m) => m.text == text).timeout(const Duration(seconds: 60));
+        await bob.sendText(text, replyId: target.packetId);
         await got;
         await Future<void>.delayed(const Duration(milliseconds: 1500));
       }
 
       await fromBob('Salut ! Tu me reçois depuis le toit ?');
-      await fromMe('Oui, 5 sur 5. Message passé par la radio LoRa, sans réseau mobile.');
+      final mine = await fromMe('Oui, 5 sur 5. Message passé par la radio LoRa, sans réseau mobile.');
+      await bobReacts(mine, '👍');
       await fromBob('Parfait. On se retrouve au marché à 16 h ?');
-      await fromMe('Ça marche, à tout à l’heure.');
-      await fromBob('Je laisse la radio allumée sur le toit pour relayer les autres.');
+      final ok = await fromMe('Ça marche, à tout à l’heure.');
+      await bobReplies(ok, 'Je laisse la radio allumée sur le toit pour relayer les autres.');
+      await bobReacts(ok, '❤️');
       // Wait for delivery states and node info to settle.
       for (var i = 0; i < 20 && app.client.nodes[bob.myNodeNum]?.lastHeardAt == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -142,6 +159,37 @@ void main() {
     await _save(tester, null, '$out/08-radio-sombre.png');
 
     await shoot(tester, '09-noeud-detail', NodeDetailScreen(nodeNum: bob.myNodeNum));
+
+    // Conversation tools: long press, reply in progress, details, options.
+    final chat = ConversationKey.channel(0);
+    final bobLast = app.thread(chat).lastWhere((m) => !m.outgoing);
+    await shoot(tester, '13-reactions', ChatScreen(conversation: chat));
+    await tester.longPress(find.text(bobLast.text));
+    await _settle(tester);
+    await _save(tester, null, '$out/13-reactions.png');
+    await shoot(tester, '14-reponse', ChatScreen(conversation: chat), mode: ThemeMode.dark);
+    await tester.longPress(find.text(bobLast.text));
+    await _settle(tester);
+    await tester.tap(find.byKey(const Key('action-reply')));
+    await _settle(tester);
+    await tester.enterText(find.byKey(const Key('chat-input')), 'Super, merci !');
+    await _settle(tester);
+    await _save(tester, null, '$out/14-reponse.png');
+    final mineFirst = app.thread(chat).firstWhere((m) => m.outgoing);
+    await shoot(tester, '15-details', Builder(builder: (context) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => showMessageDetails(context, mineFirst));
+      return ChatScreen(conversation: chat);
+    }));
+    await _settle(tester);
+    await _save(tester, null, '$out/15-details.png');
+    await tester.runAsync(() => app.setWallpaper(chat, 1));
+    await shoot(tester, '16-options', Builder(builder: (context) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => showConversationOptions(context, chat));
+      return ChatScreen(conversation: chat);
+    }), mode: ThemeMode.dark);
+    await _settle(tester);
+    await _save(tester, null, '$out/16-options.png');
+    await tester.runAsync(() => app.setWallpaper(chat, 0));
 
     // Connect screen: Wi‑Fi search results (real), after disconnecting.
     await tester.runAsync(() => app.disconnect());

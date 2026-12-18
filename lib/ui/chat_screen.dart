@@ -4,12 +4,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../app/mesh_controller.dart';
 import '../mesh/mesh_client.dart';
 import '../mesh/models.dart';
 import '../mesh/state/message_status.dart';
 import 'design/glass.dart';
+import 'design/wallpapers.dart';
 import 'design/widgets.dart';
 import 'format.dart';
 import 'node_detail_screen.dart';
@@ -29,6 +31,13 @@ class _ChatScreenState extends State<ChatScreen> {
   final _focus = FocusNode();
   late final MeshController _mesh;
   bool _sending = false;
+  MeshMessage? _replyTo;
+
+  void _startReply(MeshMessage m) {
+    HapticFeedback.selectionClick();
+    setState(() => _replyTo = m);
+    _focus.requestFocus();
+  }
 
   @override
   void initState() {
@@ -55,8 +64,9 @@ class _ChatScreenState extends State<ChatScreen> {
     HapticFeedback.lightImpact();
     setState(() => _sending = true);
     try {
-      await _mesh.send(widget.conversation, text);
+      await _mesh.send(widget.conversation, text, replyTo: _replyTo);
       _input.clear();
+      if (mounted) setState(() => _replyTo = null);
       if (_scroll.hasClients) {
         _scroll.animateTo(0, duration: UpTokens.medium, curve: UpTokens.ease);
       }
@@ -74,6 +84,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final mesh = context.watch<MeshController>();
     final t = UpTokens.of(context);
     final messages = mesh.thread(widget.conversation).reversed.toList();
+    final reactions = mesh.reactions(widget.conversation);
     if (mesh.unread(widget.conversation) > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) => mesh.markRead(widget.conversation));
     }
@@ -94,7 +105,7 @@ class _ChatScreenState extends State<ChatScreen> {
       resizeToAvoidBottomInset: true,
       body: Stack(
         children: [
-          const Positioned.fill(child: ChatWallpaper()),
+          Positioned.fill(child: ChatWallpaper(style: chatBackgrounds[mesh.wallpaper(widget.conversation) % chatBackgrounds.length])),
           Column(
             children: [
               Expanded(
@@ -133,17 +144,30 @@ class _ChatScreenState extends State<ChatScreen> {
                           return Column(
                             children: [
                               if (newDay) _DayChip(label: dayLabel(m.time)),
-                              _Bubble(
-                                message: m,
-                                showSender: !direct && firstOfGroup,
-                                tail: tail,
-                                spaced: firstOfGroup,
+                              _SwipeToReply(
+                                onReply: () => _startReply(m),
+                                child: _Bubble(
+                                  message: m,
+                                  conversation: widget.conversation,
+                                  quote: mesh.messageById(widget.conversation, m.replyId),
+                                  reactions: reactions[m.packetId] ?? const {},
+                                  showSender: !direct && firstOfGroup,
+                                  tail: tail,
+                                  spaced: firstOfGroup,
+                                  onReply: () => _startReply(m),
+                                ),
                               ),
                             ],
                           );
                         },
                       ),
               ),
+              if (_replyTo != null)
+                _ReplyPreview(
+                  message: _replyTo!,
+                  author: _replyTo!.outgoing ? 'Toi' : (mesh.client.nodes[_replyTo!.from]?.longName ?? 'Message'),
+                  onCancel: () => setState(() => _replyTo = null),
+                ),
               _InputBar(
                 controller: _input,
                 focus: _focus,
@@ -171,18 +195,39 @@ class _ChatScreenState extends State<ChatScreen> {
                   children: [
                     const UpBackButton(),
                     Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            mesh.conversationTitle(widget.conversation),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text, letterSpacing: -0.3),
+                      child: Semantics(
+                        button: true,
+                        label: 'Options de la conversation',
+                        child: GestureDetector(
+                          key: const Key('chat-title'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => showConversationOptions(context, widget.conversation),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      mesh.conversationTitle(widget.conversation),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text, letterSpacing: -0.3),
+                                    ),
+                                  ),
+                                  if (mesh.isMuted(widget.conversation))
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 4),
+                                      child: Icon(Icons.notifications_off_rounded, size: 15, color: t.textSecondary),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 1),
+                              Text(subtitle, style: TextStyle(fontSize: 13, color: t.textSecondary)),
+                            ],
                           ),
-                          const SizedBox(height: 1),
-                          Text(subtitle, style: TextStyle(fontSize: 13, color: t.textSecondary)),
-                        ],
+                        ),
                       ),
                     ),
                     Padding(
@@ -345,11 +390,24 @@ class _DayChip extends StatelessWidget {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.message, required this.showSender, required this.tail, required this.spaced});
+  const _Bubble({
+    required this.message,
+    required this.conversation,
+    required this.quote,
+    required this.reactions,
+    required this.showSender,
+    required this.tail,
+    required this.spaced,
+    required this.onReply,
+  });
   final MeshMessage message;
+  final String conversation;
+  final MeshMessage? quote;
+  final Map<String, Set<int>> reactions;
   final bool showSender;
   final bool tail;
   final bool spaced;
+  final VoidCallback onReply;
 
   @override
   Widget build(BuildContext context) {
@@ -396,12 +454,22 @@ class _Bubble extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (showSender && !mine)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
-                          child: Text(
-                            sender?.longName ?? nodeIdFromNumSafe(m.from),
-                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: _nameColor(m.from)),
+                        GestureDetector(
+                          onTap: () => _openSender(context),
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Text(
+                              sender?.longName ?? nodeIdFromNumSafe(m.from),
+                              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: _nameColor(m.from)),
+                            ),
                           ),
+                        ),
+                      if (quote != null)
+                        _QuoteBox(
+                          author: quote!.outgoing ? 'Toi' : (mesh.client.nodes[quote!.from]?.longName ?? 'Message'),
+                          text: quote!.text,
+                          color: quote!.outgoing ? UpTokens.accent : _nameColor(quote!.from),
+                          textColor: fg,
                         ),
                       Wrap(
                         alignment: WrapAlignment.end,
@@ -426,6 +494,24 @@ class _Bubble extends StatelessWidget {
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(m.error!, style: const TextStyle(color: UpTokens.danger, fontSize: 12.5)),
                         ),
+                      if (reactions.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 5),
+                          child: Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: [
+                              for (final e in reactions.entries)
+                                _ReactionChip(
+                                  emoji: e.key,
+                                  count: e.value.length,
+                                  mine: e.value.contains(mesh.myNum),
+                                  onMyBubble: m.outgoing,
+                                  onTap: () => mesh.react(conversation, m, e.key),
+                                ),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -444,7 +530,13 @@ class _Bubble extends StatelessWidget {
 
   static String nodeIdFromNumSafe(int n) => '!${n.toRadixString(16).padLeft(8, '0')}';
 
+  void _openSender(BuildContext context) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => NodeDetailScreen(nodeNum: message.from)));
+  }
+
   void _actions(BuildContext context, MeshController mesh) {
+    final t = UpTokens.of(context);
+    final canAct = mesh.isReady && message.status != MessageStatus.failed;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -452,50 +544,578 @@ class _Bubble extends StatelessWidget {
       builder: (c) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(10),
-          child: Glass(
-            radius: 18,
-            tint: UpTokens.of(context).surfaceElevated.withValues(alpha: 0.94),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                InsetRow(
-                  icon: Icons.copy_rounded,
-                  title: 'Copier',
-                  chevron: false,
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: message.text));
-                    Navigator.pop(c);
-                  },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (canAct)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Glass(
+                    radius: 30,
+                    tint: t.surfaceElevated.withValues(alpha: 0.94),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        for (final e in quickReactions)
+                          Pressable(
+                            key: Key('react-$e'),
+                            onTap: () {
+                              Navigator.pop(c);
+                              HapticFeedback.lightImpact();
+                              mesh.react(conversation, message, e).catchError((Object err) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$err')));
+                                }
+                                return null;
+                              });
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: Text(e, style: const TextStyle(fontSize: 28)),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
-                if (message.status == MessageStatus.failed && mesh.isReady)
-                  InsetRow(
-                    icon: Icons.refresh_rounded,
-                    title: 'Renvoyer',
-                    chevron: false,
-                    onTap: () {
-                      Navigator.pop(c);
-                      mesh.retry(message);
-                    },
-                  ),
-                if (!message.outgoing && !message.isDirect)
-                  InsetRow(
-                    icon: Icons.lock_rounded,
-                    title: 'Répondre en privé',
-                    chevron: false,
-                    onTap: () {
-                      Navigator.pop(c);
-                      Navigator.of(context).push(MaterialPageRoute<void>(
-                        builder: (_) => ChatScreen(conversation: ConversationKey.direct(message.from)),
-                      ));
-                    },
-                  ),
-              ],
-            ),
+              Glass(
+                radius: 18,
+                tint: t.surfaceElevated.withValues(alpha: 0.94),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (canAct)
+                      InsetRow(
+                        key: const Key('action-reply'),
+                        icon: Icons.reply_rounded,
+                        title: 'Répondre',
+                        chevron: false,
+                        onTap: () {
+                          Navigator.pop(c);
+                          onReply();
+                        },
+                      ),
+                    InsetRow(
+                      icon: Icons.copy_rounded,
+                      title: 'Copier',
+                      chevron: false,
+                      onTap: () {
+                        Clipboard.setData(ClipboardData(text: message.text));
+                        Navigator.pop(c);
+                      },
+                    ),
+                    InsetRow(
+                      key: const Key('action-details'),
+                      icon: Icons.info_outline_rounded,
+                      title: 'Détails de l’envoi',
+                      chevron: false,
+                      onTap: () {
+                        Navigator.pop(c);
+                        showMessageDetails(context, message);
+                      },
+                    ),
+                    if (message.status == MessageStatus.failed && mesh.isReady)
+                      InsetRow(
+                        icon: Icons.refresh_rounded,
+                        title: 'Renvoyer',
+                        chevron: false,
+                        onTap: () {
+                          Navigator.pop(c);
+                          mesh.retry(message);
+                        },
+                      ),
+                    if (!message.outgoing) ...[
+                      InsetRow(
+                        icon: Icons.person_rounded,
+                        title: 'Profil de l’expéditeur',
+                        chevron: false,
+                        onTap: () {
+                          Navigator.pop(c);
+                          _openSender(context);
+                        },
+                      ),
+                      if (!message.isDirect)
+                        InsetRow(
+                          icon: Icons.lock_rounded,
+                          title: 'Répondre en privé',
+                          chevron: false,
+                          onTap: () {
+                            Navigator.pop(c);
+                            Navigator.of(context).push(MaterialPageRoute<void>(
+                              builder: (_) => ChatScreen(conversation: ConversationKey.direct(message.from)),
+                            ));
+                          },
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+class _MiniBubble extends StatelessWidget {
+  const _MiniBubble({required this.color, required this.width});
+  final Color color;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: width,
+        height: 12,
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
+      );
+}
+
+/// Reactions offered on a long press.
+const quickReactions = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
+class _ReactionChip extends StatelessWidget {
+  const _ReactionChip({required this.emoji, required this.count, required this.mine, required this.onMyBubble, required this.onTap});
+  final String emoji;
+  final int count;
+  final bool mine;
+  final bool onMyBubble;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    final base = onMyBubble ? (t.dark ? Colors.white : UpTokens.accentDeep) : UpTokens.accent;
+    return Pressable(
+      onTap: mine ? null : onTap,
+      child: AnimatedContainer(
+        duration: UpTokens.fast,
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: base.withValues(alpha: mine ? 0.28 : 0.12),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          count > 1 ? '$emoji $count' : emoji,
+          style: TextStyle(fontSize: 14, color: onMyBubble ? t.bubbleMineText : t.bubbleOtherText),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuoteBox extends StatelessWidget {
+  const _QuoteBox({required this.author, required this.text, required this.color, required this.textColor});
+  final String author;
+  final String text;
+  final Color color;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4, top: 2),
+      padding: const EdgeInsets.fromLTRB(8, 3, 8, 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+        border: Border(left: BorderSide(color: color, width: 3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(author, style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13.5)),
+          Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: textColor.withValues(alpha: 0.85), fontSize: 14)),
+        ],
+      ),
+    );
+  }
+}
+
+/// The message being answered, above the input field.
+class _ReplyPreview extends StatelessWidget {
+  const _ReplyPreview({required this.message, required this.author, required this.onCancel});
+  final MeshMessage message;
+  final String author;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    return Padding(
+      key: const Key('reply-preview'),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+      child: Glass(
+        radius: 16,
+        padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+        child: Row(
+          children: [
+            const Icon(Icons.reply_rounded, color: UpTokens.accent, size: 22),
+            const SizedBox(width: 10),
+            Container(width: 2.5, height: 34, color: UpTokens.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Réponse à $author', style: const TextStyle(color: UpTokens.accent, fontWeight: FontWeight.w600, fontSize: 14)),
+                  Text(message.text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.textSecondary, fontSize: 14)),
+                ],
+              ),
+            ),
+            IconButton(
+              key: const Key('reply-cancel'),
+              tooltip: 'Annuler la réponse',
+              onPressed: onCancel,
+              icon: Icon(Icons.close_rounded, color: t.textSecondary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Drag a bubble towards the left to answer it, as in most messengers.
+class _SwipeToReply extends StatefulWidget {
+  const _SwipeToReply({required this.child, required this.onReply});
+  final Widget child;
+  final VoidCallback onReply;
+
+  @override
+  State<_SwipeToReply> createState() => _SwipeToReplyState();
+}
+
+class _SwipeToReplyState extends State<_SwipeToReply> with SingleTickerProviderStateMixin {
+  static const _trigger = 64.0;
+  late final AnimationController _back = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
+  double _dx = 0;
+  bool _armed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _back.addListener(() => setState(() => _dx = _dx * (1 - _back.value)));
+  }
+
+  @override
+  void dispose() {
+    _back.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = (-_dx / _trigger).clamp(0.0, 1.0);
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: (_) => _back.stop(),
+      onHorizontalDragUpdate: (d) {
+        setState(() => _dx = (_dx + d.delta.dx).clamp(-_trigger * 1.4, 0));
+        final armed = -_dx >= _trigger;
+        if (armed && !_armed) HapticFeedback.selectionClick();
+        _armed = armed;
+      },
+      onHorizontalDragEnd: (_) {
+        if (_armed) widget.onReply();
+        _armed = false;
+        _back.forward(from: 0);
+      },
+      child: Stack(
+        alignment: Alignment.centerRight,
+        children: [
+          if (progress > 0)
+            Positioned(
+              right: 6,
+              child: Opacity(
+                opacity: progress,
+                child: Transform.scale(
+                  scale: 0.6 + 0.4 * progress,
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.22), shape: BoxShape.circle),
+                    child: const Icon(Icons.reply_rounded, color: Colors.white, size: 20),
+                  ),
+                ),
+              ),
+            ),
+          Transform.translate(offset: Offset(_dx, 0), child: widget.child),
+        ],
+      ),
+    );
+  }
+}
+
+/// Where a message stands, step by step, with what the radios reported.
+void showMessageDetails(BuildContext context, MeshMessage m) {
+  final mesh = context.read<MeshController>();
+  final t = UpTokens.of(context);
+  final steps = <(String, String, bool)>[];
+  if (m.outgoing) {
+    final s = m.status;
+    final reached = {
+      MessageStatus.queued: 0,
+      MessageStatus.sent: 1,
+      MessageStatus.relayed: 2,
+      MessageStatus.delivered: 3,
+      MessageStatus.failed: -1,
+      MessageStatus.received: 0,
+    }[s]!;
+    steps
+      ..add(('En file', 'Le message attend son tour dans l’app.', true))
+      ..add(('Accepté par ta radio', 'Ta radio l’a pris en charge pour l’émettre.', reached >= 1))
+      ..add((
+        m.isDirect ? 'Relayé' : 'Entendu sur le maillage',
+        m.isDirect
+            ? 'Une autre radio l’a répété en direction du destinataire.'
+            : 'Une radio voisine l’a répété : c’est la meilleure preuve possible pour un canal.',
+        reached >= 2,
+      ));
+    if (m.isDirect) steps.add(('Reçu par le destinataire', 'Sa radio a confirmé la réception.', reached >= 3));
+  }
+  final facts = <(String, String)>[
+    ('Heure', '${dayLabel(m.time)} · ${clock(m.time)}'),
+    if (!m.outgoing) ('Expéditeur', mesh.client.nodes[m.from]?.longName ?? _Bubble.nodeIdFromNumSafe(m.from)),
+    if (!m.outgoing && m.hops != null) ('Trajet', m.hops == 0 ? 'Reçu en direct' : '${m.hops} répétition${m.hops! > 1 ? 's' : ''} par d’autres radios'),
+    if (m.snr != null) ('Signal (SNR)', '${m.snr!.toStringAsFixed(1)} dB'),
+    if (m.rssi != null) ('Puissance (RSSI)', '${m.rssi} dBm'),
+    ('Chiffrement', m.isDirect ? 'Privé, chiffré pour ce nœud' : 'Clé de « ${mesh.channelTitle(m.channel)} »'),
+  ];
+  showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (c) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Glass(
+          key: const Key('message-details'),
+          radius: 20,
+          tint: t.surfaceElevated.withValues(alpha: 0.96),
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Détails', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: t.text)),
+              const SizedBox(height: 4),
+              Text(m.text, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.textSecondary, fontSize: 15)),
+              if (steps.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                for (var i = 0; i < steps.length; i++)
+                  _Step(title: steps[i].$1, text: steps[i].$2, done: steps[i].$3, last: i == steps.length - 1),
+              ],
+              if (m.status == MessageStatus.failed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('Échec : ${m.error ?? 'inconnu'}', style: const TextStyle(color: UpTokens.danger, fontSize: 15)),
+                ),
+              const SizedBox(height: 10),
+              for (final f in facts)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(
+                    children: [
+                      SizedBox(width: 130, child: Text(f.$1, style: TextStyle(color: t.textSecondary, fontSize: 15))),
+                      Expanded(child: Text(f.$2, style: TextStyle(color: t.text, fontSize: 15))),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 6),
+              Text(
+                'Un message de canal n’a pas d’accusé de réception : personne ne confirme l’avoir lu.',
+                style: TextStyle(color: t.textSecondary, fontSize: 12.5),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _Step extends StatelessWidget {
+  const _Step({required this.title, required this.text, required this.done, required this.last});
+  final String title;
+  final String text;
+  final bool done;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    final c = done ? UpTokens.accent : t.separator;
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Column(
+            children: [
+              Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(color: done ? c : Colors.transparent, shape: BoxShape.circle, border: Border.all(color: c, width: 2)),
+                child: done ? const Icon(Icons.check_rounded, size: 14, color: Colors.white) : null,
+              ),
+              if (!last) Expanded(child: Container(width: 2, color: c)),
+            ],
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: TextStyle(color: done ? t.text : t.textSecondary, fontWeight: FontWeight.w600, fontSize: 15.5)),
+                  Text(text, style: TextStyle(color: t.textSecondary, fontSize: 13.5)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Mute, background, export and info for one conversation.
+Future<void> showConversationOptions(BuildContext context, String key) {
+  final mesh = context.read<MeshController>();
+  final t = UpTokens.of(context);
+  final direct = ConversationKey.isDirect(key);
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (c) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: ListenableBuilder(
+          listenable: mesh,
+          builder: (c, _) => Glass(
+            key: const Key('conversation-options'),
+            radius: 20,
+            tint: t.surfaceElevated.withValues(alpha: 0.96),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: Text(mesh.conversationTitle(key), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: t.text)),
+                ),
+                InsetRow(
+                  key: const Key('option-mute'),
+                  icon: mesh.isMuted(key) ? Icons.notifications_off_rounded : Icons.notifications_rounded,
+                  iconColor: const Color(0xFFE8505B),
+                  title: 'Sourdine',
+                  subtitle: 'Pas de notification ; les non-lus restent comptés.',
+                  chevron: false,
+                  trailing: Switch.adaptive(value: mesh.isMuted(key), onChanged: (v) => mesh.setMuted(key, v)),
+                  onTap: () => mesh.setMuted(key, !mesh.isMuted(key)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('FOND DE DISCUSSION', style: TextStyle(fontSize: 13, color: t.textSecondary, letterSpacing: 0.2)),
+                  ),
+                ),
+                SizedBox(
+                  height: 108,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: chatBackgrounds.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
+                    itemBuilder: (c, i) {
+                      final selected = mesh.wallpaper(key) % chatBackgrounds.length == i;
+                      return Pressable(
+                        key: Key('wallpaper-$i'),
+                        onTap: () => mesh.setWallpaper(key, i),
+                        child: Column(
+                          children: [
+                            AnimatedContainer(
+                              duration: UpTokens.fast,
+                              width: 60,
+                              height: 80,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: selected ? UpTokens.accent : t.separator, width: selected ? 2.5 : 1),
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Stack(
+                                  children: [
+                                    Positioned.fill(child: ChatWallpaper(style: chatBackgrounds[i])),
+                                    Positioned(
+                                      left: 6,
+                                      top: 16,
+                                      child: _MiniBubble(color: t.bubbleOther, width: 32),
+                                    ),
+                                    Positioned(
+                                      right: 6,
+                                      top: 36,
+                                      child: _MiniBubble(color: t.bubbleMine, width: 26),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(chatBackgrounds[i].name, style: TextStyle(fontSize: 12, color: selected ? UpTokens.accent : t.textSecondary)),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                InsetRow(
+                  icon: Icons.format_paint_rounded,
+                  iconColor: const Color(0xFF6C5CE7),
+                  title: 'Utiliser ce fond partout',
+                  chevron: false,
+                  onTap: () => mesh.setWallpaper(key, mesh.wallpaper(key), everywhere: true),
+                ),
+                InsetRow(
+                  key: const Key('option-export'),
+                  icon: Icons.ios_share_rounded,
+                  iconColor: UpTokens.accent,
+                  title: 'Exporter la discussion',
+                  subtitle: 'En texte, vers l’app de ton choix.',
+                  chevron: false,
+                  onTap: () {
+                    Navigator.pop(c);
+                    SharePlus.instance.share(ShareParams(
+                      text: mesh.exportConversation(key),
+                      subject: 'UpChat · ${mesh.conversationTitle(key)}',
+                    ));
+                  },
+                ),
+                if (direct)
+                  InsetRow(
+                    icon: Icons.person_rounded,
+                    iconColor: const Color(0xFF8E8E93),
+                    title: 'Profil du nœud',
+                    onTap: () {
+                      Navigator.pop(c);
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(builder: (_) => NodeDetailScreen(nodeNum: ConversationKey.value(key))),
+                      );
+                    },
+                  ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// New bubbles pop in from their side with a short spring.
@@ -601,7 +1221,8 @@ class _BubblePainter extends CustomPainter {
 /// Chat background: a soft two-tone gradient with a faint pattern of
 /// radio waves and mesh dots, drawn once.
 class ChatWallpaper extends StatelessWidget {
-  const ChatWallpaper({super.key});
+  const ChatWallpaper({super.key, this.style = const ChatBackground('Ondes')});
+  final ChatBackground style;
 
   @override
   Widget build(BuildContext context) {
@@ -609,9 +1230,9 @@ class ChatWallpaper extends StatelessWidget {
     return RepaintBoundary(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: t.wallpaper),
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: style.colors(t)),
         ),
-        child: CustomPaint(painter: _PatternPainter(dark: t.dark), size: Size.infinite),
+        child: style.pattern ? CustomPaint(painter: _PatternPainter(dark: t.dark), size: Size.infinite) : const SizedBox.expand(),
       ),
     );
   }

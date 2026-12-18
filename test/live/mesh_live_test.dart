@@ -7,6 +7,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:upchat/app/mesh_controller.dart';
 import 'package:upchat/mesh/mesh_client.dart';
 import 'package:upchat/mesh/models.dart';
 import 'package:upchat/mesh/proto/messages.dart';
@@ -139,6 +140,37 @@ void main() {
     final got = await received;
     expect(got.from, bob.myNodeNum);
     expect(alice.nodes[bob.myNodeNum]!.lastHeard, greaterThan(0));
+  }, skip: skip, timeout: liveTimeout);
+
+  test('quoted reply and emoji reaction cross the mesh and attach to their message', () async {
+    final app = MeshController(client: alice);
+    final original = await app.send(ConversationKey.channel(0), 'On se retrouve au refuge ? $tag');
+    final bobSees = await waitFor(bob.messages, (m) => m.packetId == original.packetId);
+
+    final replyText = 'Oui, vers 18 h $tag';
+    final replyArrives = waitFor(alice.messages, (m) => m.text == replyText);
+    await bob.sendText(replyText, replyId: bobSees.packetId);
+    final reply = await replyArrives;
+    expect(reply.replyId, original.packetId);
+    expect(reply.isReaction, isFalse);
+
+    final reactionArrives = waitFor(alice.messages, (m) => m.from == bob.myNodeNum && m.emoji != 0);
+    await bob.sendText('👍', replyId: bobSees.packetId, reaction: true);
+    final reaction = await reactionArrives;
+    expect(reaction.isReaction, isTrue);
+    expect(reaction.replyId, original.packetId);
+    expect(reaction.text, '👍');
+
+    // The app shows the reaction on the message, not as a bubble, and
+    // finds the quoted message for the reply.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final key = ConversationKey.channel(0);
+    expect(app.thread(key).where((m) => m.isReaction), isEmpty);
+    expect(app.reactions(key)[original.packetId]?['👍'], contains(bob.myNodeNum));
+    expect(app.messageById(key, reply.replyId)?.text, original.text);
+    final transcript = app.exportConversation(key);
+    expect(transcript, contains('(en réponse à « ${original.text} ») $replyText'));
+    expect(transcript, contains('${original.text}  👍'));
   }, skip: skip, timeout: liveTimeout);
 
   test('burst of messages is paced so the firmware accepts all of them', () async {

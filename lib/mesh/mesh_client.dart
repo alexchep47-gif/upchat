@@ -449,6 +449,13 @@ class MeshClient {
       return;
     }
     if (err != RoutingError.none) {
+      // On a channel, "max retransmit" only means no other radio was heard
+      // repeating it: radios in direct range may well have received it.
+      // That is not a failure, so the message simply stays "sent".
+      if (!msg.isDirect && (err == RoutingError.maxRetransmit || err == RoutingError.timeout)) {
+        _finishPending(requestId);
+        return;
+      }
       _transition(msg, MessageStatusEvent.error, error: RoutingError.describe(err));
       _finishPending(requestId);
       return;
@@ -532,7 +539,18 @@ class MeshClient {
   /// Sends a text to a channel (broadcast) or to one node ([to]).
   /// The returned message is updated in place as ACKs arrive; listen to
   /// [statusUpdates] to be notified.
-  Future<MeshMessage> sendText(String text, {int channel = 0, int to = broadcastAddr, int replyId = 0}) async {
+  ///
+  /// [replyId] quotes an earlier message. With [reaction] set, [text] is an
+  /// emoji reacting to [replyId] (the protocol's "emoji" flag), shown on that
+  /// message instead of as a new bubble by apps that know it.
+  Future<MeshMessage> sendText(
+    String text, {
+    int channel = 0,
+    int to = broadcastAddr,
+    int replyId = 0,
+    bool reaction = false,
+  }) async {
+    if (reaction && replyId == 0) throw ArgumentError('Une réaction vise un message');
     final error = validateText(text);
     if (error != null) throw ArgumentError(error);
     _requireReady();
@@ -548,13 +566,18 @@ class MeshClient {
       outgoing: true,
       status: MessageStatus.queued,
       replyId: replyId,
+      emoji: reaction ? 1 : 0,
     );
     _pending[id] = msg;
     _messageCtrl.add(msg);
     _ackTimers[id] = Timer(ackTimeout, () {
       final m = _pending[id];
       if (m != null) {
-        _transition(m, MessageStatusEvent.error, error: 'Pas d’accusé de réception');
+        // Same reasoning as above: silence on a channel is not a failure,
+        // but a radio that never took the message is one.
+        if (m.isDirect || m.status == MessageStatus.queued) {
+          _transition(m, MessageStatusEvent.error, error: 'Pas d’accusé de réception');
+        }
         _finishPending(id);
       }
     });
@@ -566,7 +589,7 @@ class MeshClient {
       id: id,
       wantAck: true,
       priority: PacketPriority.reliable,
-      decoded: DataPayload(portnum: PortNum.textMessage, payload: payload, replyId: replyId),
+      decoded: DataPayload(portnum: PortNum.textMessage, payload: payload, replyId: replyId, emoji: reaction ? 1 : 0),
     );
     _textQueue = _textQueue.then((_) async {
       final wait = _nextTextAt.difference(_clock());

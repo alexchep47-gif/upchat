@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../app/mesh_controller.dart';
@@ -70,12 +71,19 @@ class _ConversationTile extends StatelessWidget {
     final lastMsg = c.last;
     final preview = lastMsg == null
         ? (direct ? 'Message privé' : 'Canal partagé · aucun message')
-        : lastMsg.text;
+        : lastMsg.isReaction
+            ? 'a réagi ${lastMsg.text}'
+            : lastMsg.text;
+    final muted = mesh.isMuted(c.key);
     return Material(
       color: Colors.transparent,
       child: InkWell(
         key: Key('conv-${c.key}'),
         onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ChatScreen(conversation: c.key))),
+        onLongPress: () {
+          HapticFeedback.mediumImpact();
+          showConversationOptions(context, c.key);
+        },
         child: Padding(
           padding: const EdgeInsets.only(left: 12),
           child: Row(
@@ -105,6 +113,11 @@ class _ConversationTile extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text, letterSpacing: -0.3)),
                           ),
+                          if (muted)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4, right: 2),
+                              child: Icon(Icons.notifications_off_rounded, key: Key('muted-${c.key}'), size: 15, color: t.textSecondary),
+                            ),
                           if (lastMsg != null) ...[
                             if (lastMsg.outgoing) _Ticks(status: lastMsg.status),
                             const SizedBox(width: 4),
@@ -136,7 +149,7 @@ class _ConversationTile extends StatelessWidget {
                           ),
                           if (c.unread > 0) Padding(
                             padding: const EdgeInsets.only(left: 8, top: 4),
-                            child: CountPill(c.unread),
+                            child: CountPill(c.unread, muted: muted),
                           ),
                         ],
                       ),

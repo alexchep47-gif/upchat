@@ -110,8 +110,46 @@ void main() {
     await Future<void>.delayed(const Duration(seconds: 3));
     await bob.sendText(incoming);
     await pumpUntil(tester, find.text(incoming), timeout: const Duration(minutes: 2), what: 'réponse de B');
+    await settle(tester);
 
-    // 5. Disconnect cleanly from the UI.
+    // 5. React to B's message with a long press: B gets a real reaction
+    //    pointing at its message, and the chip shows under the bubble.
+    final bobMsg = find.text(incoming);
+    final bobReaction = bob.messages
+        .firstWhere((m) => m.emoji != 0 && m.from != bob.myNodeNum)
+        .timeout(const Duration(minutes: 2));
+    await tester.longPress(bobMsg);
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('react-👍')));
+    await settle(tester);
+    final reaction = await bobReaction;
+    expect(reaction.text, '👍');
+    expect(reaction.isReaction, isTrue);
+    await pumpUntil(
+      tester,
+      find.descendant(of: find.byKey(const Key('chat-list')), matching: find.text('👍')),
+      what: 'réaction sous la bulle',
+    );
+
+    // 6. Answer B's message from the menu: B receives a reply quoting it.
+    await Future<void>.delayed(const Duration(seconds: 3));
+    await tester.longPress(bobMsg);
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('action-reply')));
+    await settle(tester);
+    expect(find.byKey(const Key('reply-preview')), findsOneWidget);
+    final answer = 'UpChat e2e $tag réponse citée';
+    final bobGotAnswer = bob.messages.firstWhere((m) => m.text == answer).timeout(const Duration(minutes: 2));
+    await tester.enterText(find.byKey(const Key('chat-input')), answer);
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('chat-send')));
+    await settle(tester);
+    final quoted = await bobGotAnswer;
+    expect(quoted.replyId, isNot(0));
+    expect(quoted.replyId, reaction.replyId, reason: 'la réponse cite le même message que la réaction');
+    expect(find.byKey(const Key('reply-preview')), findsNothing);
+
+    // 7. Disconnect cleanly from the UI.
     await tester.tap(find.byKey(const Key('up-back')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('tab-radio')));

@@ -156,12 +156,15 @@ class MeshController extends ChangeNotifier {
     if (!m.outgoing) {
       if (openConversation != key || !appInForeground) {
         _unread[key] = (_unread[key] ?? 0) + 1;
-        final node = client.nodes[m.from];
-        notifier?.show(
-          conversation: key,
-          title: m.isDirect ? (node?.longName ?? 'Message privé') : '${channelTitle(m.channel)} · ${node?.shortName ?? '?'}',
-          body: m.text,
-        );
+        if (!isMuted(key)) {
+          final node = client.nodes[m.from];
+          final target = m.isReaction ? messageById(key, m.replyId) : null;
+          notifier?.show(
+            conversation: key,
+            title: m.isDirect ? (node?.longName ?? 'Message privé') : '${channelTitle(m.channel)} · ${node?.shortName ?? '?'}',
+            body: m.isReaction ? 'A réagi ${m.text}${target != null ? ' à « ${target.text} »' : ''}' : m.text,
+          );
+        }
       }
     }
     notifyListeners();
@@ -190,7 +193,31 @@ class MeshController extends ChangeNotifier {
     notifyListeners();
   }
 
-  List<MeshMessage> thread(String key) => _threads[key] ?? const [];
+  /// Messages shown as bubbles (reactions are attached to their message).
+  List<MeshMessage> thread(String key) => [
+        for (final m in _threads[key] ?? const <MeshMessage>[])
+          if (!m.isReaction) m,
+      ];
+
+  /// The message with protocol id [packetId] in conversation [key].
+  MeshMessage? messageById(String key, int packetId) {
+    if (packetId == 0) return null;
+    for (final m in _threads[key] ?? const <MeshMessage>[]) {
+      if (m.packetId == packetId && !m.isReaction) return m;
+    }
+    return null;
+  }
+
+  /// Reactions per target message id: emoji → who reacted (one reaction per
+  /// person and emoji; failed sends are left out).
+  Map<int, Map<String, Set<int>>> reactions(String key) {
+    final out = <int, Map<String, Set<int>>>{};
+    for (final m in _threads[key] ?? const <MeshMessage>[]) {
+      if (!m.isReaction || m.status == MessageStatus.failed) continue;
+      out.putIfAbsent(m.replyId, () => {}).putIfAbsent(m.text, () => {}).add(m.from);
+    }
+    return out;
+  }
 
   int unread(String key) => _unread[key] ?? 0;
   int get totalUnread => _unread.values.fold(0, (a, b) => a + b);
@@ -213,7 +240,8 @@ class MeshController extends ChangeNotifier {
     return channelTitle(v);
   }
 
-  /// Channels first (in index order), then direct threads by recent activity.
+  /// Channels and private chats in one list, most recent activity first;
+  /// channels with no message yet follow, in channel order.
   List<ConversationSummary> conversations() {
     final out = <ConversationSummary>[];
     for (final ch in client.activeChannels) {
@@ -226,28 +254,54 @@ class MeshController extends ChangeNotifier {
         unread: unread(key),
       ));
     }
-    final dms = _threads.entries.where((e) => ConversationKey.isDirect(e.key) && e.value.isNotEmpty).toList()
-      ..sort((a, b) => b.value.last.time.compareTo(a.value.last.time));
-    for (final e in dms) {
+    for (final e in _threads.entries) {
+      if (!ConversationKey.isDirect(e.key) || e.value.isEmpty) continue;
       out.add(ConversationSummary(key: e.key, title: conversationTitle(e.key), last: e.value.last, unread: unread(e.key)));
     }
+    final order = {for (var i = 0; i < out.length; i++) out[i].key: i};
+    out.sort((a, b) {
+      final ta = a.last?.time, tb = b.last?.time;
+      if (ta != null && tb != null) return tb.compareTo(ta);
+      if (ta != null) return -1;
+      if (tb != null) return 1;
+      return order[a.key]!.compareTo(order[b.key]!);
+    });
     return out;
   }
 
-  Future<MeshMessage> send(String key, String text) {
+  /// Sends [text] to conversation [key], optionally quoting [replyTo].
+  Future<MeshMessage> send(String key, String text, {MeshMessage? replyTo}) {
     final v = ConversationKey.value(key);
+    final replyId = replyTo?.packetId ?? 0;
     if (ConversationKey.isDirect(key)) {
       // Direct messages go out on the primary channel slot, encrypted for
       // the recipient by the radio.
-      return client.sendText(text, to: v);
+      return client.sendText(text, to: v, replyId: replyId);
     }
-    return client.sendText(text, channel: v);
+    return client.sendText(text, channel: v, replyId: replyId);
+  }
+
+  /// Reacts to [target] with [emoji]. Sending the same reaction again
+  /// does nothing (the protocol has no way to take one back).
+  Future<MeshMessage?> react(String key, MeshMessage target, String emoji) async {
+    if (reactions(key)[target.packetId]?[emoji]?.contains(myNum) ?? false) return null;
+    final v = ConversationKey.value(key);
+    if (ConversationKey.isDirect(key)) {
+      return client.sendText(emoji, to: v, replyId: target.packetId, reaction: true);
+    }
+    return client.sendText(emoji, channel: v, replyId: target.packetId, reaction: true);
   }
 
   /// Sends the text of a failed message again as a new message.
   Future<void> retry(MeshMessage failed) async {
     if (failed.status != MessageStatus.failed) return;
-    await send(failed.conversation(myNum), failed.text);
+    final key = failed.conversation(myNum);
+    if (failed.isReaction) {
+      final target = messageById(key, failed.replyId);
+      if (target != null) await react(key, target, failed.text);
+      return;
+    }
+    await send(key, failed.text, replyTo: messageById(key, failed.replyId));
   }
 
   Future<void> deleteConversation(String key) async {
@@ -255,6 +309,61 @@ class MeshController extends ChangeNotifier {
     _unread.remove(key);
     await store?.deleteConversation(key, myNum);
     notifyListeners();
+  }
+
+  // ---- per-conversation settings ------------------------------------------
+
+  // Without a store (tests, first frames) settings live for the session.
+  final Map<String, Object?> _volatile = {};
+  T? _get<T>(String k) => store != null ? store!.setting<T>(k) : _volatile[k] as T?;
+  Future<void> _set(String k, Object? v) async => store != null ? store!.setSetting(k, v) : _volatile[k] = v;
+
+  Set<String> get _muted => {...?_get<List<dynamic>>('muted')?.cast<String>()};
+
+  /// A muted conversation still counts unread messages but raises no
+  /// notification.
+  bool isMuted(String key) => _muted.contains(key);
+
+  Future<void> setMuted(String key, bool muted) async {
+    final s = _muted;
+    muted ? s.add(key) : s.remove(key);
+    await _set('muted', s.toList());
+    notifyListeners();
+  }
+
+  /// Chat background chosen for [key] (index into the wallpaper list).
+  int wallpaper(String key) => _get<int>('wallpaper:$key') ?? _get<int>('wallpaper') ?? 0;
+
+  Future<void> setWallpaper(String key, int index, {bool everywhere = false}) async {
+    if (everywhere) {
+      await _set('wallpaper', index);
+      await _set('wallpaper:$key', null);
+    } else {
+      await _set('wallpaper:$key', index);
+    }
+    notifyListeners();
+  }
+
+  /// Plain-text transcript of a conversation, for sharing or keeping.
+  String exportConversation(String key) {
+    String who(int num) => num == myNum ? 'Moi' : (client.nodes[num]?.longName ?? nodeIdFromNum(num));
+    String two(int v) => v.toString().padLeft(2, '0');
+    String stamp(DateTime t) => '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+    final b = StringBuffer('UpChat · ${conversationTitle(key)}\n');
+    final reacts = reactions(key);
+    for (final m in thread(key)) {
+      final quote = messageById(key, m.replyId);
+      b.write('[${stamp(m.time)}] ${who(m.from)} : ');
+      if (quote != null) b.write('(en réponse à « ${quote.text} ») ');
+      b.write(m.text);
+      if (m.outgoing && m.status == MessageStatus.failed) b.write(' [non envoyé]');
+      final r = reacts[m.packetId];
+      if (r != null && r.isNotEmpty) {
+        b.write('  ${r.entries.map((e) => '${e.key}${e.value.length > 1 ? '×${e.value.length}' : ''}').join(' ')}');
+      }
+      b.write('\n');
+    }
+    return b.toString();
   }
 
   // ======================================================================

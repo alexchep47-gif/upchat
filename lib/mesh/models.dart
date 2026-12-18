@@ -141,6 +141,9 @@ class MeshMessage {
 
   bool get isDirect => to != broadcastAddr;
 
+  /// An emoji reaction to the message [replyId] (not a bubble of its own).
+  bool get isReaction => emoji != 0 && replyId != 0;
+
   /// Conversation this message belongs to, seen from [myNum].
   String conversation(int myNum) {
     if (!isDirect) return ConversationKey.channel(channel);
