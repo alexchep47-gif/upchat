@@ -55,3 +55,7 @@ ios/Runner/GoogleService-Info.plist
 *.jks
 *.keystore
 key.properties
+
+# PWA check
+/node_modules/
+/pwa-shots/

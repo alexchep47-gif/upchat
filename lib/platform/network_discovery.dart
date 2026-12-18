@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../mesh/proto/messages.dart';
@@ -193,7 +194,7 @@ class NetworkRadioFinder {
   static const _channel = MethodChannel('upchat/platform');
 
   static Future<List<NetworkRadio>> _platformMdns(Duration window) async {
-    if (!Platform.isAndroid) return const [];
+    if (kIsWeb || !Platform.isAndroid) return const [];
     final raw = await _channel.invokeListMethod<Map<Object?, Object?>>(
       'discoverRadios',
       {'timeoutMs': window.inMilliseconds},

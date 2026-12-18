@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../app/mesh_controller.dart';
@@ -54,7 +56,18 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 child: child,
               ),
             ),
-            child: _tab == 0 ? const _BluetoothTab(key: ValueKey('ble')) : const _NetworkTab(key: ValueKey('wifi')),
+            child: _tab == 0
+                ? const _BluetoothTab(key: ValueKey('ble'))
+                : kIsWeb
+                ? const EmptyState(
+                    key: ValueKey('wifi-web'),
+                    icon: Icons.wifi_off_rounded,
+                    title: 'Wi‑Fi dans l’app Android',
+                    message:
+                        'Un navigateur ne peut pas ouvrir de connexion directe vers une radio du réseau local. '
+                        'Ici, relie ta radio en Bluetooth, ou installe l’app Android pour le Wi‑Fi.',
+                  )
+                : const _NetworkTab(key: ValueKey('wifi')),
           ),
         ),
       ],
@@ -159,6 +172,22 @@ class _BluetoothTabState extends State<_BluetoothTab> {
   String? _connecting;
 
   @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      FlutterBluePlus.isSupported.then((ok) {
+        if (!ok && mounted) {
+          setState(
+            () => _error =
+                'Bluetooth indisponible ici. Allume le Bluetooth de l’appareil et ouvre UpChat dans Chrome ou Edge : '
+                'Safari et Firefox ne le permettent pas. Sinon, installe l’app Android.',
+          );
+        }
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _scan?.cancel();
     super.dispose();
@@ -215,9 +244,11 @@ class _BluetoothTabState extends State<_BluetoothTab> {
         _Hero(
           icon: Icons.bluetooth_searching_rounded,
           searching: _scanning,
-          text:
-              'Allume ta radio et garde-la à quelques mètres. Si elle demande un code, il s’affiche sur son écran '
-              '(123456 sur les modèles sans écran).',
+          text: kIsWeb
+              ? 'Allume ta radio et garde-la à quelques mètres. Le navigateur va afficher les radios proches : '
+                    'choisis la tienne. Si elle demande un code, il s’affiche sur son écran (123456 sans écran).'
+              : 'Allume ta radio et garde-la à quelques mètres. Si elle demande un code, il s’affiche sur son écran '
+                    '(123456 sur les modèles sans écran).',
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -261,7 +292,7 @@ class _BluetoothTabState extends State<_BluetoothTab> {
                     child: Text('Afficher les autres appareils (${others.length})'),
                   ),
                 ),
-        if (!_scanning && _found.isEmpty)
+        if (!kIsWeb && !_scanning && _found.isEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(32, 16, 32, 0),
             child: Text(

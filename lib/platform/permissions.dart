@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -13,7 +14,7 @@ class Permissions {
   /// Bluetooth scan + connect (Android 12+), or location on Android ≤ 11
   /// where the system requires it to find Bluetooth devices.
   static Future<bool> bluetooth(BuildContext context) async {
-    if (!Platform.isAndroid) return true;
+    if (kIsWeb || !Platform.isAndroid) return true;
     final perms = <Permission>[Permission.bluetoothScan, Permission.bluetoothConnect];
     final legacy = await _isLegacyBluetooth();
     if (legacy) {
@@ -48,7 +49,7 @@ class Permissions {
 
   /// True if Bluetooth permissions are already granted (no prompt).
   static Future<bool> bluetoothAlreadyGranted() async {
-    if (!Platform.isAndroid) return true;
+    if (kIsWeb || !Platform.isAndroid) return true;
     if (await _isLegacyBluetooth()) return Permission.locationWhenInUse.isGranted;
     return await Permission.bluetoothConnect.isGranted;
   }

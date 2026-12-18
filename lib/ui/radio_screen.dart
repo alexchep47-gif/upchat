@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
@@ -74,7 +75,10 @@ class RadioScreen extends StatelessWidget {
           InsetGroup(
             header: 'Application',
             children: [
-              InsetRow(
+              // Browser notifications would need a push server: the web app
+              // shows new messages while it is open, and claims nothing more.
+              if (!kIsWeb)
+                InsetRow(
                 icon: Icons.notifications_rounded,
                 iconColor: const Color(0xFFE8505B),
                 title: 'Notifications de messages',

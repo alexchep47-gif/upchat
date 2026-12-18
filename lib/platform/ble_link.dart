@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../mesh/transport/radio_link.dart';
@@ -73,8 +73,7 @@ class BleRadioLink extends RadioLink {
       if (svc == null) {
         throw RadioLinkException('Cet appareil n’est pas une radio compatible');
       }
-      BluetoothCharacteristic? find(Guid id) =>
-          svc.characteristics.where((c) => c.uuid == id).firstOrNull;
+      BluetoothCharacteristic? find(Guid id) => svc.characteristics.where((c) => c.uuid == id).firstOrNull;
       _toRadio = find(MeshBleUuids.toRadio);
       _fromRadio = find(MeshBleUuids.fromRadio);
       _fromNum = find(MeshBleUuids.fromNum);
@@ -186,7 +185,10 @@ BleMatch classifyBleDevice({required String name, required List<String> serviceU
 /// Default radio Bluetooth name: owner short name, underscore, last four
 /// hex digits of the MAC address ("Meshtastic_1a2b", "ALEX_9f03").
 final _radioName = RegExp(r'^.{1,24}_[0-9a-fA-F]{4}$');
-final _radioWords = RegExp(r'mesh|lora|t-?beam|t-?echo|heltec|rak|wisblock|station ?g|tlora|nano ?g', caseSensitive: false);
+final _radioWords = RegExp(
+  r'mesh|lora|t-?beam|t-?echo|heltec|rak|wisblock|station ?g|tlora|nano ?g',
+  caseSensitive: false,
+);
 
 /// One device found during a Bluetooth scan.
 class BleRadioCandidate {
@@ -221,10 +223,15 @@ class BleScanner {
     }
 
     ctrl.onListen = () async {
+      if (kIsWeb) {
+        await _pickInBrowser(ctrl, known, emit);
+        return;
+      }
       try {
         final paired = <BluetoothDevice>[
           ...await FlutterBluePlus.systemDevices([MeshBleUuids.service]).catchError((_) => <BluetoothDevice>[]),
-          if (Platform.isAndroid) ...await FlutterBluePlus.bondedDevices.catchError((_) => <BluetoothDevice>[]),
+          if (!kIsWeb && Platform.isAndroid)
+            ...await FlutterBluePlus.bondedDevices.catchError((_) => <BluetoothDevice>[]),
         ];
         for (final d in paired) {
           final name = d.platformName;
@@ -265,6 +272,36 @@ class BleScanner {
       await FlutterBluePlus.stopScan();
     };
     return ctrl.stream;
+  }
+
+  /// Web Bluetooth has no background scan: the browser shows its own list
+  /// of radios advertising the mesh service, and the user picks one.
+  static Future<void> _pickInBrowser(
+    StreamController<List<BleRadioCandidate>> ctrl,
+    Map<String, BleRadioCandidate> known,
+    void Function() emit,
+  ) async {
+    final sub = FlutterBluePlus.onScanResults.listen((results) {
+      for (final r in results) {
+        final name = r.device.platformName.isNotEmpty ? r.device.platformName : 'Radio';
+        known[r.device.remoteId.str] = BleRadioCandidate(r.device, name, null, match: BleMatch.radio);
+      }
+      emit();
+    });
+    try {
+      await FlutterBluePlus.startScan(
+        withServices: [MeshBleUuids.service],
+        webOptionalServices: [MeshBleUuids.service],
+      );
+    } catch (e) {
+      // Closing the browser's chooser is a normal answer, not an error.
+      final text = '$e';
+      if (!ctrl.isClosed && !text.contains('NotFoundError') && !text.contains('cancelled')) ctrl.addError(e);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await sub.cancel();
+    await FlutterBluePlus.stopScan().catchError((_) {});
+    if (!ctrl.isClosed) await ctrl.close();
   }
 
   /// Rebuilds a device handle from a saved address, for reconnection.

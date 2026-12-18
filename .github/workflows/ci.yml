@@ -41,6 +41,32 @@ jobs:
             echo "::error::Fichier secret versionné"; exit 1
           fi
 
+  pwa:
+    name: PWA (navigateur réel, hors-ligne)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Construire l'app web
+        run: ./tool/build_pwa.sh /
+      - name: Navigateur
+        run: |
+          npm install --no-save --no-package-lock playwright@1
+          npx playwright install --with-deps chromium
+      - name: Installable + démarrage sans réseau
+        run: mkdir -p pwa-shots && node tool/pwa_check.mjs pwa-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pwa-captures
+          path: pwa-shots/
+
   mesh-live:
     name: Tests réels contre 2 radios (firmware)
     runs-on: ubuntu-latest

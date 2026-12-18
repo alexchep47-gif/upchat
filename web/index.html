@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="UpChat : messagerie sans réseau mobile, de radio LoRa en radio.">
+  <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0E1621" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="UpChat">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <title>UpChat</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #F2F2F7; }
+    @media (prefers-color-scheme: dark) { html, body { background: #0E1621; } }
+    #splash { position: fixed; inset: 0; display: grid; place-items: center; transition: opacity .3s ease; }
+    #splash img { width: 96px; height: 96px; border-radius: 22px; box-shadow: 0 12px 40px rgba(42,171,238,.35);
+      animation: breathe 1.6s ease-in-out infinite; }
+    @keyframes breathe { 50% { transform: scale(.94); } }
+    @media (prefers-reduced-motion: reduce) { #splash img { animation: none; } }
+    #update { white-space: nowrap; position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 12px); transform: translate(-50%, -160%);
+      z-index: 10; display: flex; gap: 12px; align-items: center; padding: 10px 10px 10px 16px; border-radius: 999px;
+      font: 500 15px/1.2 Roboto, system-ui, sans-serif; color: #fff; background: rgba(23,33,43,.72);
+      -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+      box-shadow: 0 8px 30px rgba(0,0,0,.25); transition: transform .45s cubic-bezier(.2,.9,.3,1.2); }
+    #update.show { transform: translate(-50%, 0); }
+    #update button { border: 0; border-radius: 999px; padding: 8px 14px; font: 600 14px Roboto, system-ui, sans-serif;
+      color: #fff; background: #2AABEE; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="splash"><img src="icons/Icon-192.png" alt="UpChat"></div>
+  <div id="update" role="status" aria-live="polite">
+    <span>Nouvelle version d’UpChat</span><button type="button" id="update-go">Mettre à jour</button>
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', () => {
+      const s = document.getElementById('splash');
+      s.style.opacity = 0;
+      setTimeout(() => s.remove(), 350);
+    });
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', async () => {
+        let reloading = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!reloading && window.__upchatUpdating) { reloading = true; location.reload(); }
+        });
+        const reg = await navigator.serviceWorker.register('sw.js');
+        const offer = (worker) => {
+          document.getElementById('update').classList.add('show');
+          document.getElementById('update-go').onclick = () => {
+            window.__upchatUpdating = true;
+            worker.postMessage({ type: 'activate' });
+          };
+        };
+        if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+        reg.addEventListener('updatefound', () => {
+          const w = reg.installing;
+          w.addEventListener('statechange', () => {
+            if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w);
+          });
+        });
+        // Keep what this browser loaded before the worker took over.
+        const keep = () => {
+          const urls = performance.getEntriesByType('resource').map((e) => e.name);
+          navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage({ type: 'keep', urls }));
+        };
+        setTimeout(keep, 4000);
+        // Look for a new release when the app comes back to the foreground.
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+      });
+    }
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
