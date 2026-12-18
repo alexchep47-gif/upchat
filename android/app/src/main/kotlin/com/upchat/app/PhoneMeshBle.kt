@@ -32,7 +32,7 @@ import java.util.ArrayDeque
 import java.util.UUID
 
 /**
- * Phone-to-phone Bluetooth links for the phone mesh (bitchat compatible).
+ * Phone-to-phone Bluetooth links for UpChat's phone mesh.
  *
  * Each phone is both a GATT server that advertises the mesh service (other
  * phones connect to it and write packets; it sends packets back as
@@ -46,8 +46,8 @@ import java.util.UUID
 @SuppressLint("MissingPermission")
 object PhoneMeshBle {
     private const val TAG = "PhoneMeshBle"
-    val SERVICE: UUID = UUID.fromString("F47B5E2D-4A9E-4C5A-9B3F-8E1D2C3A4B5C")
-    val CHARACTERISTIC: UUID = UUID.fromString("A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D")
+    val SERVICE: UUID = UUID.fromString("C94BB6AE-31B3-43A2-86E0-240A44F44A25")
+    val CHARACTERISTIC: UUID = UUID.fromString("9887E77C-2BA8-406D-B9F7-62E39BEF4BA1")
     val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     private const val MAX_CLIENT_LINKS = 6
 

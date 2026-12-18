@@ -4,9 +4,9 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:cryptography/cryptography.dart';
 
-import 'bitchat_packet.dart';
+import 'mesh_packet.dart';
 
-/// What a phone tells the others about itself (bitchat "announce" payload):
+/// What a phone tells the others about itself (the "announce" payload):
 /// TLV entries 0x01 nickname, 0x02 Noise static key (X25519), 0x03 Ed25519
 /// signing key. Unknown entries (capabilities, neighbour lists…) are kept.
 class Announcement {
@@ -119,10 +119,10 @@ class MeshIdentity {
   Announcement announcement() => Announcement(nickname: nickname, noiseKey: noisePublic, signingKey: signingPublic);
 
   /// A signed packet from this phone.
-  Future<BitchatPacket> signed(BitchatPacket p) async => p..signature = await sign(p.signingBytes());
+  Future<MeshPacket> signed(MeshPacket p) async => p..signature = await sign(p.signingBytes());
 }
 
-Future<bool> verifySignature(BitchatPacket p, Uint8List signingKey) async {
+Future<bool> verifySignature(MeshPacket p, Uint8List signingKey) async {
   final sig = p.signature;
   if (sig == null || signingKey.length != 32) return false;
   try {
@@ -135,11 +135,11 @@ Future<bool> verifySignature(BitchatPacket p, Uint8List signingKey) async {
   }
 }
 
-/// Checks a self-signed announcement the way bitchat does: the sender id
+/// Checks a self-signed announcement: the sender id
 /// must derive from the announced Noise key and the signature must match
 /// the announced signing key. Returns the announcement when valid.
-Future<Announcement?> verifyAnnouncement(BitchatPacket p, {DateTime? now}) async {
-  if (p.type != BitchatType.announce) return null;
+Future<Announcement?> verifyAnnouncement(MeshPacket p, {DateTime? now}) async {
+  if (p.type != PacketType.announce) return null;
   final skew = ((now ?? DateTime.now()).millisecondsSinceEpoch - p.timestamp).abs();
   if (skew > 10 * 60 * 1000) return null;
   final a = Announcement.decode(p.payload);

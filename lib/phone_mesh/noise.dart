@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
-/// Noise_XX_25519_ChaChaPoly_SHA256, as bitchat uses it for private
-/// messages between two phones (https://noiseprotocol.org/noise.html).
+/// Noise_XX_25519_ChaChaPoly_SHA256, for private messages between two
+/// phones (https://noiseprotocol.org/noise.html).
 ///
 ///   -> e
 ///   <- e, ee, s, es
@@ -78,20 +78,27 @@ class NoiseHandshake {
   NoiseHandshake._(this.initiator, this._static, this._staticPublic);
 
   /// [staticKey] is this phone's Noise key pair (the one announced).
-  static Future<NoiseHandshake> create({required bool initiator, required SimpleKeyPair staticKey}) async {
+  /// [ephemeralSeed] fixes the ephemeral key: for test vectors only.
+  static Future<NoiseHandshake> create({
+    required bool initiator,
+    required SimpleKeyPair staticKey,
+    List<int> prologue = const [],
+    Uint8List? ephemeralSeed,
+  }) async {
     final pub = Uint8List.fromList((await staticKey.extractPublicKey()).bytes);
-    final h = NoiseHandshake._(initiator, staticKey, pub);
+    final h = NoiseHandshake._(initiator, staticKey, pub).._ephemeralSeed = ephemeralSeed;
     // The name is exactly 32 bytes long: it is the initial hash as is.
     final name = utf8.encode(noiseProtocolName);
     h._h = name.length == 32 ? Uint8List.fromList(name) : await _hash(name);
     h._ck = Uint8List.fromList(h._h);
-    await h._mixHash(const []); // Empty prologue.
+    await h._mixHash(prologue);
     return h;
   }
 
   final bool initiator;
   final SimpleKeyPair _static;
   final Uint8List _staticPublic;
+  Uint8List? _ephemeralSeed;
   late Uint8List _h;
   late Uint8List _ck;
   Uint8List? _k;
@@ -103,6 +110,9 @@ class NoiseHandshake {
   final started = DateTime.now();
 
   bool get complete => _step >= 3;
+
+  /// The handshake hash (the same on both sides once complete).
+  Uint8List get handshakeHash => _h;
 
   Future<void> _mixHash(List<int> data) async => _h = await _hash([..._h, ...data]);
 
@@ -122,69 +132,90 @@ class NoiseHandshake {
 
   Future<Uint8List> _decryptAndHash(Uint8List data) async {
     final k = _k;
-    final out = k == null ? data : await _decrypt(k, _n++, _h, data);
+    final out = k == null ? Uint8List.fromList(data) : await _decrypt(k, _n++, _h, data);
     await _mixHash(data);
     return out;
   }
 
   Future<Uint8List> _newEphemeral() async {
-    final e = await _x25519.newKeyPair();
+    final seed = _ephemeralSeed;
+    final e = seed != null ? await _x25519.newKeyPairFromSeed(seed) : await _x25519.newKeyPair();
     _e = e;
     return Uint8List.fromList((await e.extractPublicKey()).bytes);
   }
 
-  /// First message (initiator): 32 bytes.
-  Future<Uint8List> writeMessage1() async {
-    if (!initiator || _step != 0) throw NoiseException('ordre de la poignée de main');
-    final e = await _newEphemeral();
-    await _mixHash(e);
-    final payload = await _encryptAndHash(const []);
-    _step = 1;
-    return Uint8List.fromList([...e, ...payload]);
+  void _expect(bool asInitiator, int step) {
+    if (initiator != asInitiator || _step != step) throw NoiseException('ordre de la poignée de main');
   }
 
-  /// Responder: reads message 1, returns message 2 (96 bytes).
-  Future<Uint8List> readMessage1WriteMessage2(Uint8List m1) async {
-    if (initiator || _step != 0) throw NoiseException('ordre de la poignée de main');
+  /// -> e (initiator). 32 bytes plus the payload.
+  Future<Uint8List> writeMessage1([List<int> payload = const []]) async {
+    _expect(true, 0);
+    final e = await _newEphemeral();
+    await _mixHash(e);
+    final p = await _encryptAndHash(payload);
+    _step = 1;
+    return Uint8List.fromList([...e, ...p]);
+  }
+
+  /// Responder: reads message 1, returns its payload.
+  Future<Uint8List> readMessage1(Uint8List m1) async {
+    _expect(false, 0);
     if (m1.length < 32) throw NoiseException('message 1 invalide');
     _re = Uint8List.fromList(m1.sublist(0, 32));
     await _mixHash(_re!);
-    await _decryptAndHash(Uint8List.sublistView(m1, 32));
+    final p = await _decryptAndHash(Uint8List.sublistView(m1, 32));
+    _step = 1;
+    return p;
+  }
+
+  /// <- e, ee, s, es (responder). 96 bytes plus the payload.
+  Future<Uint8List> writeMessage2([List<int> payload = const []]) async {
+    _expect(false, 1);
     final e = await _newEphemeral();
     await _mixHash(e);
     await _mixKey(await _dh(_e!, _re!)); // ee
     final s = await _encryptAndHash(_staticPublic);
     await _mixKey(await _dh(_static, _re!)); // es
-    final payload = await _encryptAndHash(const []);
+    final p = await _encryptAndHash(payload);
     _step = 2;
-    return Uint8List.fromList([...e, ...s, ...payload]);
+    return Uint8List.fromList([...e, ...s, ...p]);
   }
 
-  /// Initiator: reads message 2, returns message 3 (64 bytes); done.
-  Future<Uint8List> readMessage2WriteMessage3(Uint8List m2) async {
-    if (!initiator || _step != 1) throw NoiseException('ordre de la poignée de main');
+  /// Initiator: reads message 2 (learns the other's static key), returns
+  /// its payload.
+  Future<Uint8List> readMessage2(Uint8List m2) async {
+    _expect(true, 1);
     if (m2.length < 32 + 48 + 16) throw NoiseException('message 2 invalide');
     _re = Uint8List.fromList(m2.sublist(0, 32));
     await _mixHash(_re!);
     await _mixKey(await _dh(_e!, _re!)); // ee
     remoteStatic = await _decryptAndHash(Uint8List.sublistView(m2, 32, 80));
     await _mixKey(await _dh(_e!, remoteStatic!)); // es
-    await _decryptAndHash(Uint8List.sublistView(m2, 80));
-    final s = await _encryptAndHash(_staticPublic);
-    await _mixKey(await _dh(_static, _re!)); // se
-    final payload = await _encryptAndHash(const []);
-    _step = 3;
-    return Uint8List.fromList([...s, ...payload]);
+    final p = await _decryptAndHash(Uint8List.sublistView(m2, 80));
+    _step = 2;
+    return p;
   }
 
-  /// Responder: reads message 3; done.
-  Future<void> readMessage3(Uint8List m3) async {
-    if (initiator || _step != 2) throw NoiseException('ordre de la poignée de main');
+  /// -> s, se (initiator). 64 bytes plus the payload; done.
+  Future<Uint8List> writeMessage3([List<int> payload = const []]) async {
+    _expect(true, 2);
+    final s = await _encryptAndHash(_staticPublic);
+    await _mixKey(await _dh(_static, _re!)); // se
+    final p = await _encryptAndHash(payload);
+    _step = 3;
+    return Uint8List.fromList([...s, ...p]);
+  }
+
+  /// Responder: reads message 3 (learns the other's static key); done.
+  Future<Uint8List> readMessage3(Uint8List m3) async {
+    _expect(false, 2);
     if (m3.length < 48 + 16) throw NoiseException('message 3 invalide');
     remoteStatic = await _decryptAndHash(Uint8List.sublistView(m3, 0, 48));
     await _mixKey(await _dh(_e!, remoteStatic!)); // se
-    await _decryptAndHash(Uint8List.sublistView(m3, 48));
+    final p = await _decryptAndHash(Uint8List.sublistView(m3, 48));
     _step = 3;
+    return p;
   }
 
   /// The two transport keys, once the handshake is complete.
@@ -201,7 +232,7 @@ class NoiseHandshake {
 }
 
 /// An established session: encrypts with an explicit 4-byte counter in
-/// front (bitchat's framing, so messages may arrive out of order), and
+/// front (so messages may arrive out of order, after relays), and
 /// refuses replays within a 1024-message window.
 class NoiseSession {
   NoiseSession({required Uint8List send, required Uint8List receive, required this.remoteStatic, required this.handshakeHash})

@@ -3,15 +3,14 @@ import 'dart:math';
 import 'dart:typed_data';
 
 /// What is inside an encrypted packet: one type byte, then the data
-/// (bitchat's NoisePayload).
+/// (type byte + data).
 class NoisePayloadType {
   static const privateMessage = 0x01;
   static const readReceipt = 0x02;
   static const delivered = 0x03;
 }
 
-/// A private message: TLV fields, id then text (bitchat's
-/// PrivateMessagePacket). Texts up to 255 bytes use a 1-byte length,
+/// A private message: TLV fields, id then text. Texts up to 255 bytes use a 1-byte length,
 /// longer ones the 2-byte "extended" field.
 class PrivateMessageTlv {
   PrivateMessageTlv(this.id, this.text);
@@ -78,7 +77,7 @@ class PrivateMessageTlv {
   }
 }
 
-/// A random message id in UUID form, as bitchat makes them.
+/// A random message id in UUID form.
 String newMessageId([Random? random]) {
   final r = random ?? Random.secure();
   final b = List.generate(16, (_) => r.nextInt(256));

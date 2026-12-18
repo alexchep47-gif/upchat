@@ -14,7 +14,7 @@ import 'theme.dart';
 
 /// Chat with the phones around, over Bluetooth, without a radio or the
 /// Internet. The public room, or with [peer] a private conversation
-/// encrypted end to end (both compatible with bitchat).
+/// encrypted end to end.
 class PhoneChatScreen extends StatefulWidget {
   const PhoneChatScreen({super.key, this.peer});
 
@@ -242,7 +242,7 @@ class _Intro extends StatelessWidget {
           icon: Icons.bluetooth_connected_rounded,
           title: 'Discute sans radio ni Internet',
           message: 'Les téléphones proches (environ 30 à 100 m) se parlent en Bluetooth et se relaient les messages, '
-              'jusqu’à 7 téléphones de distance. Compatible avec l’application bitchat.',
+              'jusqu’à 7 téléphones de distance. Tous doivent avoir UpChat.',
           action: FilledButton.icon(
             key: const Key('phone-mesh-start'),
             onPressed: p.starting ? null : onStart,

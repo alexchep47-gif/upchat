@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:upchat/phone_mesh/bitchat_packet.dart';
+import 'package:upchat/phone_mesh/mesh_packet.dart';
 import 'package:upchat/phone_mesh/identity.dart';
 import 'package:upchat/phone_mesh/phone_mesh.dart';
 
@@ -61,24 +61,24 @@ void main() {
 
   test('forged and unknown messages are refused', () async {
     final stranger = await MeshIdentity.generate('Inconnu');
-    final p = await stranger.signed(BitchatPacket(
-      type: BitchatType.message,
+    final p = await stranger.signed(MeshPacket(
+      type: PacketType.message,
       ttl: 7,
       timestamp: DateTime.now().millisecondsSinceEpoch,
       senderId: stranger.peerId,
-      recipientId: bitchatBroadcast,
+      recipientId: broadcastId,
       payload: Uint8List.fromList(utf8.encode('sans annonce')),
     ));
     await b.handle('X', p.encode()!);
     expect(b.messages, isEmpty, reason: 'never announced: signing key unknown');
 
     // Pretends to be Alice, signed with another key.
-    final fake = await stranger.signed(BitchatPacket(
-      type: BitchatType.message,
+    final fake = await stranger.signed(MeshPacket(
+      type: PacketType.message,
       ttl: 7,
       timestamp: DateTime.now().millisecondsSinceEpoch,
       senderId: a.identity.peerId,
-      recipientId: bitchatBroadcast,
+      recipientId: broadcastId,
       payload: Uint8List.fromList(utf8.encode('faux')),
     ));
     await b.handle('X', fake.encode()!);

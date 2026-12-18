@@ -60,7 +60,3 @@ key.properties
 /node_modules/
 /pwa-shots/
 
-# bitchat interop harness
-/tool/bitchat_interop/build/
-/tool/bitchat_interop/.gradle/
-/tool/bitchat_interop/.kotlin/

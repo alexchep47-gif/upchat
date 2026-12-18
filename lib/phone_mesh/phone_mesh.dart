@@ -7,7 +7,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:cryptography/cryptography.dart' show SimpleKeyPair;
 import 'package:flutter/foundation.dart';
 
-import 'bitchat_packet.dart';
+import 'mesh_packet.dart';
 import 'identity.dart';
 import 'noise.dart';
 import 'private_payload.dart';
@@ -121,11 +121,12 @@ class PhoneMessage {
 }
 
 /// Longest text in one packet (512 bytes on the wire); longer ones are
-/// split into fragments like bitchat does.
+/// split into fragments.
 const phoneMessageMaxBytes = 4000;
 
-/// Phone-to-phone chat over Bluetooth, compatible with bitchat's public
-/// mesh chat: signed announcements and messages, relayed up to 7 hops.
+/// Phone-to-phone chat over Bluetooth between UpChat phones: signed
+/// announcements and messages, relayed up to 7 hops, and private messages
+/// encrypted end to end.
 class PhoneMesh extends ChangeNotifier {
   PhoneMesh({required this.identity, required this.transport, this.onSave, List<PhoneMessage> history = const [], Random? random})
       : _random = random ?? Random.secure() {
@@ -204,7 +205,7 @@ class PhoneMesh extends ChangeNotifier {
     running = false;
     _announceTimer?.cancel();
     try {
-      await _send(await identity.signed(_packet(BitchatType.leave, Uint8List(0))));
+      await _send(await identity.signed(_packet(PacketType.leave, Uint8List(0))));
     } catch (_) {}
     await transport.stop();
     await _inSub?.cancel();
@@ -221,7 +222,7 @@ class PhoneMesh extends ChangeNotifier {
     if (running) await announce();
   }
 
-  Future<void> announce() => _sendNew(BitchatType.announce, identity.announcement().encode()!);
+  Future<void> announce() => _sendNew(PacketType.announce, identity.announcement().encode()!);
 
   /// Sends [text] to every phone in reach (and further through relays).
   Future<PhoneMessage> send(String text) async {
@@ -229,7 +230,7 @@ class PhoneMesh extends ChangeNotifier {
     if (body.isEmpty) throw ArgumentError('message vide');
     final bytes = Uint8List.fromList(utf8.encode(body));
     if (bytes.length > phoneMessageMaxBytes) throw ArgumentError('message trop long');
-    final p = await identity.signed(_packet(BitchatType.message, bytes, recipient: bitchatBroadcast));
+    final p = await identity.signed(_packet(PacketType.message, bytes, recipient: broadcastId));
     _markSeen(p);
     await _send(p);
     final m = PhoneMessage(id: _key(p), from: myId, nickname: identity.nickname, text: body, time: DateTime.now(), mine: true);
@@ -246,7 +247,7 @@ class PhoneMesh extends ChangeNotifier {
   bool hasSession(String peer) => _sessions.containsKey(peer);
 
   /// Fingerprint of [peer]'s key once a session proved it (SHA-256 of its
-  /// Noise static key, as bitchat shows it).
+  /// Noise static key).
   String? fingerprint(String peer) {
     final s = _sessions[peer];
     return s == null ? null : hex(sha256.convert(s.remoteStatic).bytes);
@@ -303,14 +304,14 @@ class PhoneMesh extends ChangeNotifier {
     final session = _sessions[peer];
     if (session == null || !running) return false;
     final c = await session.encrypt([type, ...data]);
-    final p = await identity.signed(_packet(BitchatType.noiseEncrypted, c, recipient: unhex(peer)));
+    final p = await identity.signed(_packet(PacketType.noiseEncrypted, c, recipient: unhex(peer)));
     _markSeen(p);
     await _send(p);
     return true;
   }
 
   Future<void> _sendHandshake(String peer, Uint8List data) async {
-    final p = await identity.signed(_packet(BitchatType.noiseHandshake, data, recipient: unhex(peer)));
+    final p = await identity.signed(_packet(PacketType.noiseHandshake, data, recipient: unhex(peer)));
     _markSeen(p);
     await _send(p);
   }
@@ -338,24 +339,26 @@ class PhoneMesh extends ChangeNotifier {
     }
   }
 
-  Future<void> _onHandshake(BitchatPacket p) async {
+  Future<void> _onHandshake(MeshPacket p) async {
     final from = p.senderHex;
     final data = p.payload;
     try {
       if (data.length == 32) {
-        // A new handshake. If both phones started one at once, bitchat's
-        // rule: the phone with the greater id answers the other's.
+        // A new handshake. If both phones started one at once, the phone
+        // with the greater id answers the other's.
         final mine = _handshakes[from];
         if (mine != null && mine.initiator && _fresh(mine) && myId.compareTo(from) < 0) return;
         final h = await NoiseHandshake.create(initiator: false, staticKey: _noiseKey ??= await identity.noiseKeyPair());
         _handshakes[from] = h;
-        await _sendHandshake(from, await h.readMessage1WriteMessage2(data));
+        await h.readMessage1(data);
+        await _sendHandshake(from, await h.writeMessage2());
         return;
       }
       final h = _handshakes[from];
       if (h == null) return;
       if (h.initiator) {
-        final m3 = await h.readMessage2WriteMessage3(data);
+        await h.readMessage2(data);
+        final m3 = await h.writeMessage3();
         // Check the key before answering: it must be the phone we meant.
         if (hex(peerIdFor(h.remoteStatic!)) != from) throw NoiseException('identité différente');
         await _sendHandshake(from, m3);
@@ -388,7 +391,7 @@ class PhoneMesh extends ChangeNotifier {
     }
   }
 
-  Future<void> _onEncrypted(BitchatPacket p) async {
+  Future<void> _onEncrypted(MeshPacket p) async {
     final from = p.senderHex;
     final session = _sessions[from];
     if (session == null) {
@@ -425,7 +428,7 @@ class PhoneMesh extends ChangeNotifier {
             text: pm.text,
             time: DateTime.fromMillisecondsSinceEpoch(p.timestamp),
             mine: false,
-            hops: bitchatMaxTtl - p.ttl,
+            hops: maxTtl - p.ttl,
             peer: from,
             peerName: name,
             status: PrivateStatus.delivered,
@@ -450,9 +453,9 @@ class PhoneMesh extends ChangeNotifier {
     }
   }
 
-  BitchatPacket _packet(int type, Uint8List payload, {Uint8List? recipient}) => BitchatPacket(
+  MeshPacket _packet(int type, Uint8List payload, {Uint8List? recipient}) => MeshPacket(
         type: type,
-        ttl: bitchatMaxTtl,
+        ttl: maxTtl,
         timestamp: DateTime.now().millisecondsSinceEpoch,
         senderId: identity.peerId,
         recipientId: recipient,
@@ -467,7 +470,7 @@ class PhoneMesh extends ChangeNotifier {
   }
 
   /// Sends a packet, split into fragments when over 512 bytes.
-  Future<void> _send(BitchatPacket p, {String? except}) async {
+  Future<void> _send(MeshPacket p, {String? except}) async {
     for (final bytes in fragment(p, _random)) {
       await transport.send(bytes, except: except);
     }
@@ -475,9 +478,9 @@ class PhoneMesh extends ChangeNotifier {
 
   /// Handles one packet from a neighbour (public for tests).
   Future<void> handle(String link, Uint8List data) async {
-    final p = BitchatPacket.decode(data);
+    final p = MeshPacket.decode(data);
     if (p == null || p.senderHex == myId) return;
-    if (p.type == BitchatType.fragment) {
+    if (p.type == PacketType.fragment) {
       if (!_markSeen(p)) return;
       _relay(p, link);
       final whole = _reassemble(p);
@@ -487,18 +490,18 @@ class PhoneMesh extends ChangeNotifier {
     await _accept(p, link, relayed: false);
   }
 
-  Future<void> _accept(BitchatPacket p, String link, {required bool relayed}) async {
+  Future<void> _accept(MeshPacket p, String link, {required bool relayed}) async {
     if (p.senderHex == myId) return;
     // A reassembled packet was already deduplicated as fragments.
     if (!relayed && _isSeen(p)) return;
     switch (p.type) {
-      case BitchatType.announce:
+      case PacketType.announce:
         final a = await verifyAnnouncement(p);
         if (a == null) return;
         final known = peers[p.senderHex];
         if (known != null && hex(known.signingKey) != hex(a.signingKey)) return; // Key changed: refuse.
         _markSeen(p);
-        final direct = p.ttl >= bitchatMaxTtl;
+        final direct = p.ttl >= maxTtl;
         if (known == null) {
           peers[p.senderHex] = MeshPeer(
               id: p.senderHex, nickname: a.nickname, signingKey: a.signingKey, lastSeen: DateTime.now(), direct: direct, noiseKey: a.noiseKey);
@@ -516,9 +519,9 @@ class PhoneMesh extends ChangeNotifier {
             ..direct = direct || (known.direct && DateTime.now().difference(known.lastSeen) < const Duration(minutes: 1));
         }
         notifyListeners();
-      case BitchatType.message:
+      case PacketType.message:
         final peer = peers[p.senderHex];
-        // Like bitchat: only from a phone whose signing key we know.
+        // Only from a phone whose signing key we know.
         if (peer == null || !await verifySignature(p, peer.signingKey)) return;
         _markSeen(p);
         peer.lastSeen = DateTime.now();
@@ -530,25 +533,25 @@ class PhoneMesh extends ChangeNotifier {
             text: utf8.decode(p.payload, allowMalformed: true),
             time: DateTime.fromMillisecondsSinceEpoch(p.timestamp),
             mine: false,
-            hops: bitchatMaxTtl - p.ttl,
+            hops: maxTtl - p.ttl,
           );
           _add(m);
           _messageCtrl.add(m);
         }
-      case BitchatType.leave:
+      case PacketType.leave:
         final peer = peers[p.senderHex];
         if (peer == null || !await verifySignature(p, peer.signingKey)) return;
         _markSeen(p);
         peers.remove(p.senderHex);
         notifyListeners();
-      case BitchatType.noiseHandshake || BitchatType.noiseEncrypted:
+      case PacketType.noiseHandshake || PacketType.noiseEncrypted:
         if (!_markSeen(p)) return;
         final peer = peers[p.senderHex];
         if (p.signature != null && peer != null && !await verifySignature(p, peer.signingKey)) return;
         final to = p.recipientId;
         if (to != null && hex(to) == myId) {
           // For this phone: not relayed further.
-          if (p.type == BitchatType.noiseHandshake) {
+          if (p.type == PacketType.noiseHandshake) {
             await _onHandshake(p);
           } else {
             await _onEncrypted(p);
@@ -556,14 +559,14 @@ class PhoneMesh extends ChangeNotifier {
           return;
         }
       default:
-        // Other traffic: not for us to read, but relayed so the mesh keeps
-        // working for bitchat users.
+        // A kind this version does not know (a newer UpChat): relayed all
+        // the same, so the mesh keeps working across versions.
         if (!_markSeen(p)) return;
     }
     if (!relayed) _relay(p, link);
   }
 
-  void _relay(BitchatPacket p, String from) {
+  void _relay(MeshPacket p, String from) {
     if (p.ttl == 0) return;
     unawaited(_send(p.copyWith(ttl: p.ttl - 1), except: from));
   }
@@ -581,12 +584,12 @@ class PhoneMesh extends ChangeNotifier {
     notifyListeners();
   }
 
-  String _key(BitchatPacket p) => '${p.senderHex}-${hex(sha256.convert(p.idPreimage()).bytes.sublist(0, 16))}';
+  String _key(MeshPacket p) => '${p.senderHex}-${hex(sha256.convert(p.idPreimage()).bytes.sublist(0, 16))}';
 
-  bool _isSeen(BitchatPacket p) => _seen.containsKey(_key(p));
+  bool _isSeen(MeshPacket p) => _seen.containsKey(_key(p));
 
   /// Remembers a packet; false if it was already seen.
-  bool _markSeen(BitchatPacket p) {
+  bool _markSeen(MeshPacket p) {
     final k = _key(p);
     if (_seen.containsKey(k)) return false;
     _seen[k] = DateTime.now().millisecondsSinceEpoch;
@@ -596,7 +599,7 @@ class PhoneMesh extends ChangeNotifier {
     return true;
   }
 
-  BitchatPacket? _reassemble(BitchatPacket p) {
+  MeshPacket? _reassemble(MeshPacket p) {
     final f = FragmentPart.decode(p.payload);
     if (f == null || f.total > 256) return null;
     final key = '${p.senderHex}-${hex(f.id)}';
@@ -612,7 +615,7 @@ class PhoneMesh extends ChangeNotifier {
       if (part == null) return null;
       all.add(part);
     }
-    return BitchatPacket.decode(all.toBytes());
+    return MeshPacket.decode(all.toBytes());
   }
 
   @override
@@ -663,9 +666,9 @@ class FragmentPart {
   }
 }
 
-/// The packet's bytes, as one write or as fragments (bitchat's rule: the
+/// The packet's bytes, as one write or as fragments (the
 /// unpadded packet over 512 bytes is cut in pieces, each its own packet).
-List<Uint8List> fragment(BitchatPacket p, Random random) {
+List<Uint8List> fragment(MeshPacket p, Random random) {
   final whole = p.encode(padding: false)!;
   if (whole.length <= 512) return [p.encode()!];
   final overhead = 13 + 8 + (p.recipientId != null ? 8 : 0) + 13 + 16;
@@ -674,8 +677,8 @@ List<Uint8List> fragment(BitchatPacket p, Random random) {
   final total = (whole.length + chunk - 1) ~/ chunk;
   return [
     for (var i = 0; i < total; i++)
-      BitchatPacket(
-        type: BitchatType.fragment,
+      MeshPacket(
+        type: PacketType.fragment,
         ttl: p.ttl,
         timestamp: p.timestamp,
         senderId: p.senderId,
