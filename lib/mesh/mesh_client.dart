@@ -378,8 +378,11 @@ class MeshClient {
     final node = nodes.putIfAbsent(info.num, () => MeshNode(info.num));
     if (info.user != null) node.user = info.user;
     if (info.position != null && info.position!.isValid) node.position = info.position;
-    if (info.deviceMetrics != null) node.deviceMetrics = info.deviceMetrics;
     if (info.lastHeard > node.lastHeard) node.lastHeard = info.lastHeard;
+    if (info.deviceMetrics != null) {
+      node.deviceMetrics = info.deviceMetrics;
+      node.recordMetrics(info.lastHeard);
+    }
     if (info.snr != 0) node.snr = info.snr;
     node
       ..hopsAway = info.hopsAway ?? node.hopsAway
@@ -433,6 +436,7 @@ class MeshClient {
           if (node != null) {
             if (t.deviceMetrics != null) node.deviceMetrics = t.deviceMetrics;
             if (t.environmentMetrics != null) node.environment = t.environmentMetrics;
+            node.recordMetrics(t.time > 0 ? t.time : _nowSeconds());
           }
         case PortNum.routing:
           _onRouting(p, data);
@@ -952,6 +956,22 @@ class MeshClient {
       decoded: DataPayload(
         portnum: PortNum.position,
         payload: (mine != null && mine.isValid) ? mine.encode() : MeshPosition().encode(),
+        wantResponse: true,
+      ),
+    ));
+  }
+
+  /// Asks [dest] for its current device measurements (battery, channel
+  /// use…). Its answer lands in the node and its history.
+  Future<void> requestTelemetry(int dest, {int channel = 0}) async {
+    _requireReady();
+    await _sendPacket(MeshPacket(
+      to: dest,
+      channel: channel,
+      id: newPacketId(),
+      decoded: DataPayload(
+        portnum: PortNum.telemetry,
+        payload: Telemetry(deviceMetrics: DeviceMetrics()).encode(),
         wantResponse: true,
       ),
     ));

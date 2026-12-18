@@ -49,16 +49,36 @@ class _NodesScreenState extends State<NodesScreen> {
         else ...[
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(32, 8, 32, 0),
-              child: Text(
-                '$online ACTIF${online > 1 ? 'S' : ''} CES 2 DERNIÈRES HEURES · ${mesh.client.nodes.length} CONNU${mesh.client.nodes.length > 1 ? 'S' : ''}',
-                style: TextStyle(fontSize: 13, color: t.textSecondary, letterSpacing: 0.2),
+              padding: const EdgeInsets.fromLTRB(32, 0, 16, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '$online ACTIF${online > 1 ? 'S' : ''} CES 2 DERNIÈRES HEURES · ${mesh.client.nodes.length} CONNU${mesh.client.nodes.length > 1 ? 'S' : ''}',
+                      style: TextStyle(fontSize: 13, color: t.textSecondary, letterSpacing: 0.2),
+                    ),
+                  ),
+                  ValueListenableBuilder(
+                    valueListenable: UpTokens.compactList,
+                    builder: (c, compact, _) => IconButton(
+                      key: const Key('nodes-density'),
+                      tooltip: compact ? 'Liste détaillée' : 'Liste compacte',
+                      icon: Icon(compact ? Icons.view_agenda_rounded : Icons.view_headline_rounded, color: UpTokens.accent),
+                      onPressed: () => UpTokens.setCompactList(!compact),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
           SliverToBoxAdapter(
-            child: InsetGroup(
-              children: [for (final n in nodes) _NodeTile(node: n, me: me, isMe: n.num == mesh.myNum, mesh: mesh)],
+            child: ValueListenableBuilder(
+              valueListenable: UpTokens.compactList,
+              builder: (c, compact, _) => InsetGroup(
+                children: [
+                  for (final n in nodes) _NodeTile(node: n, me: me, isMe: n.num == mesh.myNum, mesh: mesh, compact: compact),
+                ],
+              ),
             ),
           ),
         ],
@@ -68,7 +88,8 @@ class _NodesScreenState extends State<NodesScreen> {
 }
 
 class _NodeTile extends StatelessWidget {
-  const _NodeTile({required this.node, required this.me, required this.isMe, required this.mesh});
+  const _NodeTile({required this.node, required this.me, required this.isMe, required this.mesh, this.compact = false});
+  final bool compact;
   final MeshNode node;
   final MeshNode? me;
   final bool isMe;
@@ -82,18 +103,19 @@ class _NodeTile extends StatelessWidget {
     } else {
       parts.add(relativeTime(node.lastHeardAt));
       if (node.hopsAway != null) parts.add(node.hopsAway == 0 ? 'direct' : '${node.hopsAway} saut${node.hopsAway! > 1 ? 's' : ''}');
-      if (node.snr != 0 && (node.hopsAway ?? 0) == 0) parts.add('SNR ${node.snr.toStringAsFixed(1)} dB');
+      if (!compact && node.snr != 0 && (node.hopsAway ?? 0) == 0) parts.add('SNR ${node.snr.toStringAsFixed(1)} dB');
       if (me != null) {
         final d = mesh.distanceBetween(me!, node);
         if (d != null) parts.add(distanceLabel(d));
       }
-      if (node.viaMqtt) parts.add('via Internet');
+      if (!compact && node.viaMqtt) parts.add('via Internet');
     }
     final battery = node.deviceMetrics?.batteryLevel;
     final t = UpTokens.of(context);
     return InsetRow(
       key: Key('node-${node.num}'),
-      leading: NodeBadge(label: node.shortName, seed: node.num, size: 40),
+      dense: compact,
+      leading: NodeBadge(label: node.shortName, seed: node.num, size: compact ? 28 : 40),
       title: node.longName,
       subtitle: parts.join(' · '),
       trailing: Row(
@@ -103,7 +125,9 @@ class _NodeTile extends StatelessWidget {
             padding: EdgeInsets.only(right: 8),
             child: Icon(Icons.star_rounded, size: 20, color: Color(0xFFF5B82E), semanticLabel: 'favori'),
           ),
-          if (battery != null)
+          if (battery != null && compact)
+            Text(battery > 100 ? 'secteur' : '$battery %', style: TextStyle(fontSize: 13, color: t.textSecondary))
+          else if (battery != null)
             Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [

@@ -9,6 +9,7 @@ import 'design/glass.dart';
 import 'design/widgets.dart';
 import 'find_screen.dart';
 import 'format.dart';
+import 'metrics_chart.dart';
 import 'theme.dart';
 
 class NodeDetailScreen extends StatefulWidget {
@@ -153,6 +154,23 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
             ]),
           if (info.isNotEmpty) InsetGroup(header: 'Liaison', children: info),
           if (telemetry.isNotEmpty) InsetGroup(header: 'Mesures', children: telemetry),
+          if (!isMe)
+            InsetGroup(
+              footer: 'La radio de ce nœud répond avec sa batterie et l’occupation du canal ; chaque réponse s’ajoute à l’historique.',
+              children: [
+                InsetRow(
+                  key: const Key('node-telemetry'),
+                  icon: Icons.monitor_heart_rounded,
+                  iconColor: const Color(0xFF34C759),
+                  title: 'Demander ses mesures',
+                  chevron: false,
+                  onTap: !mesh.isReady
+                      ? null
+                      : () => _run(() => mesh.client.requestTelemetry(node.num), 'Demande envoyée'),
+                ),
+              ],
+            ),
+          MetricsCharts(history: node.history),
           if (!isMe)
             InsetGroup(
               footer: 'Il réapparaîtra s’il est entendu à nouveau.',

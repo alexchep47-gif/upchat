@@ -105,15 +105,22 @@ class _UpChatAppState extends State<UpChatApp> with WidgetsBindingObserver {
     return ChangeNotifierProvider<MeshController>.value(
       value: widget.controller,
       child: ListenableBuilder(
-        listenable: Listenable.merge([themeMode, UpTokens.oled, UpTokens.blurEnabled]),
-        builder: (context, _) => MaterialApp(
-          title: 'UpChat',
-          debugShowCheckedModeBanner: false,
-          theme: UpTheme.light(),
-          darkTheme: UpTheme.dark(oled: UpTokens.oled.value),
-          themeMode: themeMode.value,
-          home: const HomeShell(),
-        ),
+        listenable: Listenable.merge([themeMode, UpTokens.oled, UpTokens.blurEnabled, UpTokens.nightRed]),
+        builder: (context, _) {
+          final night = UpTokens.nightRed.value;
+          return MaterialApp(
+            title: 'UpChat',
+            debugShowCheckedModeBanner: false,
+            theme: UpTheme.light(),
+            // Night vision: pure black background, then everything in red.
+            darkTheme: UpTheme.dark(oled: night || UpTokens.oled.value),
+            themeMode: night ? ThemeMode.dark : themeMode.value,
+            builder: night
+                ? (context, child) => ColorFiltered(colorFilter: UpTokens.nightRedFilter, child: child)
+                : null,
+            home: const HomeShell(),
+          );
+        },
       ),
     );
   }

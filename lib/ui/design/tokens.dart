@@ -44,6 +44,31 @@ class UpTokens extends ThemeExtension<UpTokens> {
   /// Pure black backgrounds in dark mode (OLED screens).
   static final ValueNotifier<bool> oled = ValueNotifier(LocalStore.instance.setting<bool>('oled') ?? false);
 
+  /// Red night vision: everything drawn in shades of red on black, so the
+  /// eyes stay used to the dark (astronomy, night walks, boats).
+  static final ValueNotifier<bool> nightRed = ValueNotifier(LocalStore.instance.setting<bool>('night_red') ?? false);
+
+  static Future<void> setNightRed(bool on) async {
+    nightRed.value = on;
+    await LocalStore.instance.setSetting('night_red', on);
+  }
+
+  /// Keeps the brightness of each pixel and turns it to red.
+  static const nightRedFilter = ColorFilter.matrix(<double>[
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0,
+    0, 0, 0, 1, 0,
+  ]);
+
+  /// Node list with one short line per node, to see many at once.
+  static final ValueNotifier<bool> compactList = ValueNotifier(LocalStore.instance.setting<bool>('compact_list') ?? false);
+
+  static Future<void> setCompactList(bool on) async {
+    compactList.value = on;
+    await LocalStore.instance.setSetting('compact_list', on);
+  }
+
   static Future<void> setOled(bool on) async {
     oled.value = on;
     await LocalStore.instance.setSetting('oled', on);

@@ -191,7 +191,7 @@ class _AppearanceGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([themeMode, UpTokens.oled, UpTokens.blurEnabled]),
+      listenable: Listenable.merge([themeMode, UpTokens.oled, UpTokens.blurEnabled, UpTokens.nightRed]),
       builder: (context, _) => InsetGroup(
         header: 'Apparence',
         footer: 'Sans effet verre, les barres deviennent opaques : plus lisible et plus économe en batterie.',
@@ -214,6 +214,14 @@ class _AppearanceGroup extends StatelessWidget {
             title: 'Noir OLED',
             subtitle: 'Fond noir pur en mode sombre',
             trailing: Switch.adaptive(value: UpTokens.oled.value, onChanged: UpTokens.setOled),
+          ),
+          InsetRow(
+            key: const Key('night-red'),
+            icon: Icons.nightlight_round,
+            iconColor: const Color(0xFFFF3B30),
+            title: 'Vision de nuit',
+            subtitle: 'Tout en rouge sur noir : garde les yeux habitués à l’obscurité',
+            trailing: Switch.adaptive(value: UpTokens.nightRed.value, onChanged: UpTokens.setNightRed),
           ),
           InsetRow(
             icon: Icons.blur_on_rounded,

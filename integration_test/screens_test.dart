@@ -27,6 +27,7 @@ import 'package:upchat/ui/map_screen.dart';
 import 'package:upchat/ui/node_detail_screen.dart';
 import 'package:upchat/ui/waypoint_sheets.dart';
 import 'package:upchat/ui/radio_settings_screen.dart';
+import 'package:upchat/ui/sos.dart';
 import 'package:upchat/ui/theme.dart';
 import 'package:upchat/ui/update_row.dart';
 
@@ -68,7 +69,7 @@ void main() {
     appVersion = '2.4.0';
   });
 
-  Future<void> shoot(WidgetTester tester, String name, Widget screen, {ThemeMode mode = ThemeMode.light, bool oled = false}) async {
+  Future<void> shoot(WidgetTester tester, String name, Widget screen, {ThemeMode mode = ThemeMode.light, bool oled = false, bool night = false}) async {
     tester.view.physicalSize = const Size(1179, 2556); // 393 × 852 pt @3x
     tester.view.devicePixelRatio = 3;
     tester.view.padding = const FakeViewPadding(top: 162, bottom: 102);
@@ -85,6 +86,7 @@ void main() {
           theme: UpTheme.light().copyWith(textTheme: UpTheme.light().textTheme.apply(fontFamily: 'Roboto')),
           darkTheme: UpTheme.dark(oled: oled).copyWith(textTheme: UpTheme.dark(oled: oled).textTheme.apply(fontFamily: 'Roboto')),
           themeMode: mode,
+          builder: night ? (c, child) => ColorFiltered(colorFilter: UpTokens.nightRedFilter, child: child) : null,
           home: DefaultTextStyle.merge(style: const TextStyle(fontFamily: 'Roboto'), child: screen),
         ),
       ),
@@ -247,6 +249,68 @@ void main() {
     await _save(tester, null, '$out/16-options.png');
     await tester.runAsync(() => app.setWallpaper(chat, 0));
 
+    // SOS sent by Bob's radio, received as an alert; then the tools.
+    await tester.runAsync(() async {
+      final got = app.client.messages.firstWhere((m) => m.isAlert).timeout(const Duration(seconds: 60));
+      await bob.sendText(MeshController.sosText(bob.myNode?.longName ?? 'Bob', lat: 3.86671, lon: 11.51667));
+      await got;
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+    });
+    await shoot(tester, '27-sos-recu', ChatScreen(conversation: chat));
+    await shoot(tester, '28-options-sos', Builder(builder: (context) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => showConversationOptions(context, chat));
+      return ChatScreen(conversation: chat);
+    }));
+    await _settle(tester);
+    await _save(tester, null, '$out/28-options-sos.png');
+    await shoot(tester, '29-sos-confirmer', Builder(builder: (context) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => confirmAndSendSos(context, chat));
+      return ChatScreen(conversation: chat);
+    }), mode: ThemeMode.dark);
+    await _settle(tester);
+    await _save(tester, null, '$out/29-sos-confirmer.png');
+    await tester.tap(find.text('Annuler'));
+    await _settle(tester);
+    await tester.runAsync(() => app.setCheckIn(chat, 60));
+    await shoot(tester, '30-check-in', Builder(builder: (context) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => showCheckInPicker(context, chat));
+      return ChatScreen(conversation: chat);
+    }));
+    await _settle(tester);
+    await _save(tester, null, '$out/30-check-in.png');
+    await tester.runAsync(() => app.setCheckIn(chat, 0));
+
+    // Measurement history of Bob's radio, from its real answers.
+    await tester.runAsync(() async {
+      for (var i = 0; i < 3; i++) {
+        final before = app.client.nodes[bob.myNodeNum]!.history.length;
+        final answer = app.client.heard.firstWhere((h) => h.node == bob.myNodeNum && h.port == PortNum.telemetry);
+        final retry = Timer.periodic(const Duration(seconds: 20), (_) => app.client.requestTelemetry(bob.myNodeNum));
+        try {
+          await app.client.requestTelemetry(bob.myNodeNum);
+          await answer.timeout(const Duration(seconds: 90));
+        } finally {
+          retry.cancel();
+        }
+        if (app.client.nodes[bob.myNodeNum]!.history.length == before) i--;
+      }
+    });
+    await shoot(tester, '31-noeud-graphes', NodeDetailScreen(nodeNum: bob.myNodeNum));
+    await tester.scrollUntilVisible(find.byKey(const Key('range-all')), 300, scrollable: find.byType(Scrollable).first);
+    await _settle(tester);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -260));
+    await _settle(tester);
+    await _save(tester, null, '$out/31-noeud-graphes.png');
+
+    // Red night vision and the compact node list.
+    await shoot(tester, '32-vision-nuit', ChatScreen(conversation: chat), mode: ThemeMode.dark, night: true);
+    UpTokens.compactList.value = true;
+    await shoot(tester, '33-noeuds-compacts', const HomeShell());
+    await tester.tap(find.byKey(const Key('tab-nodes')));
+    await _settle(tester);
+    await _save(tester, null, '$out/33-noeuds-compacts.png');
+    UpTokens.compactList.value = false;
+
     // Map points and fox hunt: real positions and points over the mesh.
     late Waypoint bobPoint;
     await tester.runAsync(() async {
@@ -336,7 +400,7 @@ void main() {
       await bob.dispose();
       await app.client.dispose();
     });
-  }, skip: skip != null, timeout: const Timeout(Duration(minutes: 9)));
+  }, skip: skip != null, timeout: const Timeout(Duration(minutes: 14)));
 }
 
 class _Found extends NetworkRadioFinder {

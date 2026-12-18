@@ -267,8 +267,11 @@ class InsetRow extends StatelessWidget {
     this.destructive = false,
     this.chevron,
     this.leading,
+    this.dense = false,
   });
 
+  /// Tighter row, for long lists.
+  final bool dense;
   final String title;
   final IconData? icon;
   final Color? iconColor;
@@ -288,9 +291,9 @@ class InsetRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 52),
+        constraints: BoxConstraints(minHeight: dense ? 40 : 52),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+          padding: EdgeInsets.fromLTRB(16, dense ? 4 : 8, 12, dense ? 4 : 8),
           child: Row(
             children: [
               if (leading != null) ...[leading!, const SizedBox(width: 14)]

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upchat/app/mesh_controller.dart';
+import 'package:upchat/app/notifications.dart';
 import 'package:upchat/mesh/mesh_client.dart';
 import 'package:upchat/mesh/models.dart';
 import 'package:upchat/mesh/proto/config_fields.dart';
@@ -178,6 +179,37 @@ void main() {
     expect(transcript, contains('${original.text}  👍'));
   }, skip: skip, timeout: liveTimeout);
 
+  test('SOS reaches the other node as an alert, even in a muted channel; check-in goes out at once', () async {
+    final sender = MeshController(client: alice);
+    final alerts = _AlertSpy();
+    final receiver = MeshController(client: bob, notifier: alerts);
+    // Not disposed: that would also close the shared radio clients.
+    addTearDown(() => sender.setCheckIn(ConversationKey.channel(0), 0));
+    final key = ConversationKey.channel(0);
+    await receiver.setMuted(key, true);
+
+    final sosArrives = waitFor(bob.messages, (m) => m.from == alice.myNodeNum && m.isAlert);
+    final sent = await sender.sendSos(key, lat: 3.86671, lon: 11.51667);
+    expect(sent.isAlert, isTrue);
+    final got = await sosArrives;
+    expect(got.text.startsWith(alertBell), isTrue, reason: 'the bell character crosses the mesh');
+    expect(got.display, 'SOS — UpChat Alice $tag a besoin d’aide\nPosition : 3.86671, 11.51667'.replaceFirst('SOS', '🆘 SOS'));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(alerts.alerts, hasLength(1), reason: 'an SOS rings even in a muted conversation');
+    expect(alerts.alerts.single.$1, '🆘 Alerte de UpChat Alice $tag');
+    expect(alerts.shown, isEmpty);
+
+    final checkInArrives = waitFor(bob.messages, (m) => m.from == alice.myNodeNum && m.text.startsWith('✅ Check-in'));
+    await sender.setCheckIn(key, 30);
+    final checkIn = await checkInArrives;
+    expect(checkIn.text, startsWith('✅ Check-in — UpChat Alice $tag va bien'));
+    expect(checkIn.isAlert, isFalse);
+    expect(sender.checkInConversation, key);
+    expect(sender.lastCheckIn, isNotNull);
+    final next = sender.nextCheckIn!.difference(DateTime.now());
+    expect(next.inMinutes, inInclusiveRange(29, 30));
+  }, skip: skip, timeout: liveTimeout);
+
   test('shared map point reaches the other node, then its deletion too', () async {
     final app = MeshController(client: alice);
     final arrives = waitFor(bob.waypointUpdates, (w) => w.name == 'Refuge $tag');
@@ -220,6 +252,29 @@ void main() {
     // The primary channel shares positions rounded (precision bits), ~600 m.
     expect(pos!.latitude, closeTo(3.8480, 0.02));
     expect(pos.longitude, closeTo(11.5021, 0.02));
+  }, skip: skip, timeout: liveTimeout);
+
+  test('asking a node for its measurements fills its history', () async {
+    final before = alice.nodes[bob.myNodeNum]!.history.length;
+    // The firmware ignores requests that come too close together: ask
+    // again every 20 s until it answers.
+    final answer = waitFor(alice.heard, (h) => h.node == bob.myNodeNum && h.port == PortNum.telemetry);
+    final retry = Timer.periodic(const Duration(seconds: 20), (_) => alice.requestTelemetry(bob.myNodeNum));
+    try {
+      await alice.requestTelemetry(bob.myNodeNum);
+      await answer;
+    } finally {
+      retry.cancel();
+    }
+    final node = alice.nodes[bob.myNodeNum]!;
+    expect(node.deviceMetrics, isNotNull);
+    expect(node.history.length, greaterThan(before));
+    final last = node.history.last;
+    expect(last.at.difference(DateTime.now()).inSeconds.abs(), lessThan(120));
+    expect(last.channelUtil ?? last.battery?.toDouble() ?? last.voltage, isNotNull);
+    // Kept across a restart of the app.
+    final restored = MeshNode.fromJson(node.toJson());
+    expect(restored.history.map((s) => s.time), node.history.map((s) => s.time));
   }, skip: skip, timeout: liveTimeout);
 
   test('burst of messages is paced so the firmware accepts all of them', () async {
@@ -327,4 +382,18 @@ void main() {
 
 class Uint8ListCompat {
   static Uint8List from(List<int> l) => Uint8List.fromList(l);
+}
+
+/// Records notifications instead of showing them.
+class _AlertSpy extends MessageNotifier {
+  final alerts = <(String, String)>[];
+  final shown = <(String, String)>[];
+
+  @override
+  Future<void> alert({required String conversation, required String title, required String body}) async =>
+      alerts.add((title, body));
+
+  @override
+  Future<void> show({required String conversation, required String title, required String body}) async =>
+      shown.add((title, body));
 }

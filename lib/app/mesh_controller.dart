@@ -96,6 +96,7 @@ class MeshController extends ChangeNotifier {
         notifyListeners();
       }),
     ]);
+    _armCheckIn();
   }
 
   final MeshClient client;
@@ -334,7 +335,8 @@ class MeshController extends ChangeNotifier {
     }
     // Merge stored nodes the radio no longer lists (kept for history).
     for (final n in st.loadNodes()) {
-      client.nodes.putIfAbsent(n.num, () => n);
+      final live = client.nodes.putIfAbsent(n.num, () => n);
+      if (!identical(live, n)) live.mergeHistory(n.history);
     }
     unawaited(st.saveNodes(client.nodes.values));
     final now = DateTime.now();
@@ -408,7 +410,14 @@ class MeshController extends ChangeNotifier {
     if (!m.outgoing) {
       if (openConversation != key || !appInForeground) {
         _unread[key] = (_unread[key] ?? 0) + 1;
-        if (!isMuted(key)) {
+        if (m.isAlert) {
+          final node = client.nodes[m.from];
+          notifier?.alert(
+            conversation: key,
+            title: '🆘 Alerte de ${node?.longName ?? 'un nœud'}',
+            body: m.display,
+          );
+        } else if (!isMuted(key)) {
           final node = client.nodes[m.from];
           final target = m.isReaction ? messageById(key, m.replyId) : null;
           notifier?.show(
@@ -556,6 +565,87 @@ class MeshController extends ChangeNotifier {
     await send(key, failed.text, replyTo: messageById(key, failed.replyId));
   }
 
+  // SOS and check-in
+
+  /// Text of an SOS: the bell character makes it an alert, on UpChat and
+  /// on radios whose buzzer is set to ring for alerts.
+  static String sosText(String name, {double? lat, double? lon}) =>
+      '$alertBell🆘 SOS — $name a besoin d’aide${_where(lat, lon)}';
+
+  /// Text of an automatic "I'm fine" message.
+  static String checkInText(String name, {double? lat, double? lon}) => '✅ Check-in — $name va bien${_where(lat, lon)}';
+
+  static String _where(double? lat, double? lon) =>
+      lat == null || lon == null ? '' : '\nPosition : ${lat.toStringAsFixed(5)}, ${lon.toStringAsFixed(5)}';
+
+  String get _myName => client.myNode?.longName ?? 'Moi';
+
+  /// The radio's own position, when it has a valid one.
+  (double, double)? get radioPosition {
+    final p = client.myNode?.position;
+    return p != null && p.isValid ? (p.latitude!, p.longitude!) : null;
+  }
+
+  /// Sends an SOS to [key], with the position given (the phone's) or else
+  /// the radio's.
+  Future<MeshMessage> sendSos(String key, {double? lat, double? lon}) {
+    final pos = lat != null && lon != null ? (lat, lon) : radioPosition;
+    return send(key, sosText(_myName, lat: pos?.$1, lon: pos?.$2));
+  }
+
+  static const checkInChoices = [15, 30, 60, 120, 240];
+
+  /// Conversation that receives the automatic check-ins (null: off).
+  String? get checkInConversation => (_get<int>('checkin_min') ?? 0) > 0 ? _get<String>('checkin_key') : null;
+  int get checkInMinutes => checkInConversation == null ? 0 : _get<int>('checkin_min')!;
+  DateTime? lastCheckIn;
+  Timer? _checkInTimer;
+  DateTime? _checkInStart;
+
+  /// When the next check-in goes out, or null when off.
+  DateTime? get nextCheckIn {
+    final start = _checkInStart;
+    if (start == null || checkInMinutes == 0) return null;
+    final every = Duration(minutes: checkInMinutes);
+    final ticks = DateTime.now().difference(start).inMicroseconds ~/ every.inMicroseconds + 1;
+    return start.add(every * ticks);
+  }
+
+  /// Starts automatic check-ins every [minutes] in [key] (0 stops them).
+  /// The first one goes out right away so the others know it works.
+  Future<void> setCheckIn(String key, int minutes) async {
+    await _set('checkin_key', minutes > 0 ? key : null);
+    await _set('checkin_min', minutes > 0 ? minutes : null);
+    lastCheckIn = null;
+    _armCheckIn();
+    if (minutes > 0) await checkInNow();
+    notifyListeners();
+  }
+
+  void _armCheckIn() {
+    _checkInTimer?.cancel();
+    _checkInTimer = null;
+    _checkInStart = null;
+    final minutes = checkInMinutes;
+    if (minutes == 0) return;
+    _checkInStart = DateTime.now();
+    _checkInTimer = Timer.periodic(Duration(minutes: minutes), (_) => checkInNow());
+  }
+
+  /// Sends a check-in now (skipped while no radio is ready).
+  Future<void> checkInNow() async {
+    final key = checkInConversation;
+    if (key == null || !isReady) return;
+    final pos = radioPosition;
+    try {
+      await send(key, checkInText(_myName, lat: pos?.$1, lon: pos?.$2));
+      lastCheckIn = DateTime.now();
+    } catch (_) {
+      // Shown in the conversation as a failed message.
+    }
+    notifyListeners();
+  }
+
   Future<void> deleteConversation(String key) async {
     _threads.remove(key);
     _unread.remove(key);
@@ -606,8 +696,8 @@ class MeshController extends ChangeNotifier {
     for (final m in thread(key)) {
       final quote = messageById(key, m.replyId);
       b.write('[${stamp(m.time)}] ${who(m.from)} : ');
-      if (quote != null) b.write('(en réponse à « ${quote.text} ») ');
-      b.write(m.text);
+      if (quote != null) b.write('(en réponse à « ${quote.display} ») ');
+      b.write(m.isAlert ? '🆘 ${m.display}' : m.text);
       if (m.outgoing && m.status == MessageStatus.failed) b.write(' [non envoyé]');
       final r = reacts[m.packetId];
       if (r != null && r.isNotEmpty) {
@@ -652,6 +742,7 @@ class MeshController extends ChangeNotifier {
     }
     _refreshTimer?.cancel();
     _nodeSaveTimer?.cancel();
+    _checkInTimer?.cancel();
     unawaited(client.dispose());
     super.dispose();
   }

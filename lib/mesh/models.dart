@@ -19,6 +19,43 @@ class MeshNode {
   bool viaMqtt = false;
   bool isFavorite = false;
 
+  /// Measurements received over time, oldest first, for the graphs.
+  final List<MetricSample> history = [];
+
+  /// Keeps the current measurements as a point of [history], taken at
+  /// [time] (unix seconds). A point at the same time replaces the previous.
+  void recordMetrics(int time) {
+    if (time <= 0) return;
+    final dm = deviceMetrics;
+    final env = environment;
+    final s = MetricSample(
+      time: time,
+      battery: dm?.batteryLevel,
+      voltage: dm?.voltage,
+      channelUtil: dm?.channelUtilization,
+      airUtil: dm?.airUtilTx,
+      temperature: env?.temperature,
+      humidity: env?.relativeHumidity,
+    );
+    if (s.isEmpty) return;
+    if (history.isNotEmpty && history.last.time >= time) {
+      if (history.last.time == time) history[history.length - 1] = s;
+      return;
+    }
+    history.add(s);
+    if (history.length > maxHistory) history.removeRange(0, history.length - maxHistory);
+  }
+
+  /// Adds older points (from storage) in front of the ones received since.
+  void mergeHistory(List<MetricSample> older) {
+    final first = history.isEmpty ? null : history.first.time;
+    final keep = [for (final s in older) if (first == null || s.time < first) s];
+    history.insertAll(0, keep);
+    if (history.length > maxHistory) history.removeRange(0, history.length - maxHistory);
+  }
+
+  static const maxHistory = 500;
+
   String get id => user?.id.isNotEmpty == true ? user!.id : nodeIdFromNum(num);
 
   String get longName {
@@ -56,6 +93,7 @@ class MeshNode {
         'hops': hopsAway,
         'mqtt': viaMqtt,
         'fav': isFavorite,
+        'hist': [for (final h in history) h.toJson()],
       };
 
   static MeshNode fromJson(Map<dynamic, dynamic> j) {
@@ -93,7 +131,58 @@ class MeshNode {
       ..hopsAway = j['hops'] as int?
       ..viaMqtt = (j['mqtt'] as bool?) ?? false
       ..isFavorite = (j['fav'] as bool?) ?? false;
+    final hist = j['hist'];
+    if (hist is List) {
+      for (final h in hist) {
+        final s = MetricSample.fromJson(h);
+        if (s != null) n.history.add(s);
+      }
+    }
     return n;
+  }
+}
+
+/// Bell character: marks a message as an alert on Meshtastic radios.
+const alertBell = '\u0007';
+
+/// One point of a node's measurement history.
+class MetricSample {
+  const MetricSample({
+    required this.time,
+    this.battery,
+    this.voltage,
+    this.channelUtil,
+    this.airUtil,
+    this.temperature,
+    this.humidity,
+  });
+
+  final int time; // unix seconds
+  final int? battery;
+  final double? voltage;
+  final double? channelUtil;
+  final double? airUtil;
+  final double? temperature;
+  final double? humidity;
+
+  bool get isEmpty =>
+      battery == null && voltage == null && channelUtil == null && airUtil == null && temperature == null && humidity == null;
+
+  DateTime get at => DateTime.fromMillisecondsSinceEpoch(time * 1000);
+
+  List<Object?> toJson() => [time, battery, voltage, channelUtil, airUtil, temperature, humidity];
+
+  static MetricSample? fromJson(Object? raw) {
+    if (raw is! List || raw.length < 7 || raw[0] is! int) return null;
+    return MetricSample(
+      time: raw[0] as int,
+      battery: raw[1] as int?,
+      voltage: _toDouble(raw[2]),
+      channelUtil: _toDouble(raw[3]),
+      airUtil: _toDouble(raw[4]),
+      temperature: _toDouble(raw[5]),
+      humidity: _toDouble(raw[6]),
+    );
   }
 }
 
@@ -140,6 +229,13 @@ class MeshMessage {
   final int emoji;
 
   bool get isDirect => to != broadcastAddr;
+
+  /// Carries the bell character: an alert (SOS) that also rings radios
+  /// with a buzzer set up for alerts.
+  bool get isAlert => text.contains(alertBell);
+
+  /// The text as shown, without the bell character.
+  String get display => isAlert ? text.replaceAll(alertBell, '').trim() : text;
 
   /// An emoji reaction to the message [replyId] (not a bubble of its own).
   bool get isReaction => emoji != 0 && replyId != 0;

@@ -15,6 +15,32 @@ class MessageNotifier {
     category: AndroidNotificationCategory.message,
   );
 
+  /// SOS received: shown even for a muted conversation, on its own
+  /// channel so it can ring through "do not disturb" if the user allows it.
+  static const _alertChannel = AndroidNotificationDetails(
+    'mesh_alerts',
+    'Alertes SOS',
+    channelDescription: 'Appels à l’aide reçus par ta radio',
+    importance: Importance.max,
+    priority: Priority.max,
+    category: AndroidNotificationCategory.alarm,
+    enableVibration: true,
+    playSound: true,
+  );
+
+  Future<void> alert({required String conversation, required String title, required String body}) async {
+    if (!_ready) return;
+    try {
+      await _plugin.show(
+        id: _idFor('alert:$conversation'),
+        title: title,
+        body: body,
+        notificationDetails: const NotificationDetails(android: _alertChannel),
+        payload: conversation,
+      );
+    } catch (_) {}
+  }
+
   Future<void> init() async {
     try {
       await _plugin.initialize(

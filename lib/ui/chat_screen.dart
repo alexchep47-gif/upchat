@@ -15,6 +15,7 @@ import 'design/wallpapers.dart';
 import 'design/widgets.dart';
 import 'format.dart';
 import 'node_detail_screen.dart';
+import 'sos.dart';
 import 'theme.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -415,7 +416,11 @@ class _Bubble extends StatelessWidget {
     final t = UpTokens.of(context);
     final m = message;
     final mine = m.outgoing;
-    final bg = mine ? t.bubbleMine : t.bubbleOther;
+    final bg = m.isAlert
+        ? Color.alphaBlend(UpTokens.danger.withValues(alpha: 0.16), mine ? t.bubbleMine : t.bubbleOther)
+        : mine
+            ? t.bubbleMine
+            : t.bubbleOther;
     final fg = mine ? t.bubbleMineText : t.bubbleOtherText;
     final metaColor = mine
         ? (t.dark ? const Color(0xFF9CC9F0) : const Color(0xFF3D8CC4))
@@ -464,10 +469,19 @@ class _Bubble extends StatelessWidget {
                             ),
                           ),
                         ),
+                      if (m.isAlert)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 2),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.sos_rounded, color: UpTokens.danger, size: 20),
+                            SizedBox(width: 4),
+                            Text('Alerte', style: TextStyle(color: UpTokens.danger, fontWeight: FontWeight.w700, fontSize: 14)),
+                          ]),
+                        ),
                       if (quote != null)
                         _QuoteBox(
                           author: quote!.outgoing ? 'Toi' : (mesh.client.nodes[quote!.from]?.longName ?? 'Message'),
-                          text: quote!.text,
+                          text: quote!.display,
                           color: quote!.outgoing ? UpTokens.accent : _nameColor(quote!.from),
                           textColor: fg,
                         ),
@@ -476,7 +490,7 @@ class _Bubble extends StatelessWidget {
                         crossAxisAlignment: WrapCrossAlignment.end,
                         spacing: 8,
                         children: [
-                          Text(m.text, style: TextStyle(color: fg, fontSize: 16.5, height: 1.3, letterSpacing: -0.2)),
+                          Text(m.display, style: TextStyle(color: fg, fontSize: 16.5, height: 1.3, letterSpacing: -0.2)),
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
                             child: Row(
@@ -601,7 +615,7 @@ class _Bubble extends StatelessWidget {
                       title: 'Copier',
                       chevron: false,
                       onTap: () {
-                        Clipboard.setData(ClipboardData(text: message.text));
+                        Clipboard.setData(ClipboardData(text: message.display));
                         Navigator.pop(c);
                       },
                     ),
@@ -762,7 +776,7 @@ class _ReplyPreview extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('Réponse à $author', style: const TextStyle(color: UpTokens.accent, fontWeight: FontWeight.w600, fontSize: 14)),
-                  Text(message.text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.textSecondary, fontSize: 14)),
+                  Text(message.display, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.textSecondary, fontSize: 14)),
                 ],
               ),
             ),
@@ -903,7 +917,7 @@ void showMessageDetails(BuildContext context, MeshMessage m) {
             children: [
               Text('Détails', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: t.text)),
               const SizedBox(height: 4),
-              Text(m.text, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.textSecondary, fontSize: 15)),
+              Text(m.display, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.textSecondary, fontSize: 15)),
               if (steps.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 for (var i = 0; i < steps.length; i++)
@@ -1080,6 +1094,34 @@ Future<void> showConversationOptions(BuildContext context, String key) {
                   title: 'Utiliser ce fond partout',
                   chevron: false,
                   onTap: () => mesh.setWallpaper(key, mesh.wallpaper(key), everywhere: true),
+                ),
+                InsetRow(
+                  key: const Key('option-checkin'),
+                  icon: Icons.schedule_send_rounded,
+                  iconColor: const Color(0xFF34C759),
+                  title: 'Check-in automatique',
+                  subtitle: mesh.checkInConversation == key || mesh.checkInConversation == null
+                      ? checkInSummary(mesh)
+                      : 'Actif dans « ${mesh.conversationTitle(mesh.checkInConversation!)} »',
+                  onTap: () {
+                    Navigator.pop(c);
+                    showCheckInPicker(context, key);
+                  },
+                ),
+                InsetRow(
+                  key: const Key('option-sos'),
+                  icon: Icons.sos_rounded,
+                  iconColor: UpTokens.danger,
+                  title: 'Envoyer un SOS',
+                  subtitle: 'Appel à l’aide avec ta position.',
+                  destructive: true,
+                  chevron: false,
+                  onTap: !mesh.isReady
+                      ? null
+                      : () {
+                          Navigator.pop(c);
+                          confirmAndSendSos(context, key);
+                        },
                 ),
                 InsetRow(
                   key: const Key('option-export'),

@@ -89,7 +89,9 @@ class _ConversationTile extends StatelessWidget {
         ? (direct ? 'Message privé' : 'Canal partagé · aucun message')
         : lastMsg.isReaction
             ? 'a réagi ${lastMsg.text}'
-            : lastMsg.text;
+            : lastMsg.isAlert
+                ? '🆘 ${lastMsg.display}'
+                : lastMsg.text;
     final muted = mesh.isMuted(c.key);
     return Material(
       color: Colors.transparent,
