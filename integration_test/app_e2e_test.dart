@@ -311,7 +311,11 @@ void main() {
     await tester.scrollUntilVisible(find.byKey(const Key('background-toggle')), 200, scrollable: radioList, maxScrolls: 40);
     await settle(tester);
     await androidShot('android-4-arriere-plan');
-    await tester.drag(radioList, const Offset(0, 4000));
+    // Back to the top (the list may have been rebuilt meanwhile: find it
+    // again from the switch, which is on screen now).
+    await tester.drag(
+        find.ancestor(of: find.byKey(const Key('background-toggle')), matching: find.byType(Scrollable)).first,
+        const Offset(0, 4000));
     await settle(tester);
 
     // 10. Disconnecting removes the service and its notification.
