@@ -71,6 +71,17 @@ void main() {
         .take(60)
         .join(' | ');
     final sheet = find.byType(BottomSheet).evaluate().length;
+    final centre = tester.getCenter(bubble);
+    final hit = tester
+        .hitTestOnBinding(centre)
+        .path
+        .map((e) => e.target)
+        .whereType<RenderObject>()
+        .map((r) => r.debugCreator?.toString().split('←').first.trim() ?? r.runtimeType.toString())
+        .take(14)
+        .join(' > ');
+    debugPrint('Bulle ${tester.getRect(bubble)} écran ${tester.view.physicalSize / tester.view.devicePixelRatio}');
+    debugPrint('Touché : $hit');
     throw TimeoutException('Menu de la bulle introuvable (feuilles: $sheet, détails: '
         '${find.byKey(const Key('action-details')).evaluate().length}, bulle: ${bubble.evaluate().length}) — $texts');
   }
