@@ -53,13 +53,17 @@ self.addEventListener('fetch', (event) => {
 
   const online = req.mode === 'navigate' || url.pathname.endsWith('/version.json');
   if (online) {
+    // Every page of the app is the app itself ('./'), whatever its query;
+    // another page (twin.html) is kept under its own name.
+    const appPage = /\/(index\.html)?$/.test(url.pathname);
+    const key = req.mode === 'navigate' && appPage ? './' : req;
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) caches.open(CACHE).then((c) => c.put(req.mode === 'navigate' ? './' : req, res.clone()));
+          if (res.ok) caches.open(CACHE).then((c) => c.put(key, res.clone()));
           return res;
         })
-        .catch(async () => (await caches.match(req.mode === 'navigate' ? './' : req, { ignoreSearch: true })) || Response.error()),
+        .catch(async () => (await caches.match(key, { ignoreSearch: true })) || Response.error()),
     );
     return;
   }

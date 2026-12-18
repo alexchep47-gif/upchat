@@ -23,6 +23,23 @@
     button{font:inherit;color:var(--ink);background:#173041;border:1px solid #2a4a60;border-radius:10px;padding:8px 14px;cursor:pointer;min-height:40px}
     button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     b{color:var(--ink)}
+    .switch{display:none}
+    details summary{cursor:pointer;color:var(--ink);font-weight:600}
+    /* Small screens (a phone): one phone at a time, a switch to go to the
+       other. The hidden one stays laid out off screen, so it keeps running. */
+    @media (max-width:820px){
+      header{padding:12px 14px 4px}
+      h1{font-size:22px}
+      header p{font-size:14px;margin-bottom:4px}
+      .switch{display:flex;gap:6px;position:sticky;top:0;z-index:2;padding:8px 12px;background:var(--bg)}
+      .switch button{flex:1;font-weight:600}
+      .switch button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#04150c}
+      .phones{display:block;position:relative;padding:4px 8px 24px}
+      figcaption{display:none}
+      figure.off{position:absolute;left:-10000px;top:0}
+      .frame{width:100%;height:calc(100dvh - 70px);border-radius:28px;padding:6px}
+      iframe{border-radius:24px}
+    }
   </style>
 </head>
 <body>
@@ -31,19 +48,26 @@
     <p>Deux téléphones UpChat dans la même page. Entre eux, le Bluetooth est remplacé par un canal du
       navigateur ; tout le reste est le vrai code de l’application : chiffrement, relais, accusés de
       réception et de lecture.</p>
+    <details open>
+    <summary>Comment faire</summary>
     <ol>
       <li>Dans chaque téléphone : onglet <b>Messages</b>, puis <b>Téléphones proches</b>, puis <b>Activer</b>.</li>
       <li>Écris dans la discussion de groupe, ou ouvre l’autre téléphone pour un message privé chiffré.</li>
       <li>Coupe le réseau d’un téléphone : ses messages privés attendent, puis partent quand il revient.</li>
     </ol>
+    </details>
   </header>
+  <nav class="switch" aria-label="Choisir le téléphone">
+    <button type="button" data-show="a" aria-pressed="true">Téléphone A</button>
+    <button type="button" data-show="b" aria-pressed="false">Téléphone B</button>
+  </nav>
   <main class="phones">
-    <figure>
+    <figure id="fig-a">
       <figcaption>Téléphone A</figcaption>
       <div class="frame"><iframe id="a" title="Téléphone A" src="./?twin=a&relay=parent"></iframe></div>
       <button data-reload="a">Relancer A</button>
     </figure>
-    <figure>
+    <figure id="fig-b" class="off">
       <figcaption>Téléphone B</figcaption>
       <div class="frame"><iframe id="b" title="Téléphone B" src="./?twin=b&relay=parent"></iframe></div>
       <button data-reload="b">Relancer B</button>
@@ -56,6 +80,17 @@
       if (typeof e.data !== 'string' || !e.data.startsWith('upchat-twin:')) return;
       for (const f of phones) if (f.contentWindow !== e.source) f.contentWindow.postMessage(e.data, '*');
     });
+    for (const b of document.querySelectorAll('[data-show]')) {
+      b.addEventListener('click', () => {
+        for (const o of document.querySelectorAll('[data-show]')) {
+          const on = o === b;
+          o.setAttribute('aria-pressed', String(on));
+          document.getElementById('fig-' + o.dataset.show).classList.toggle('off', !on);
+        }
+      });
+    }
+    // On a small screen, the instructions start folded: the phone comes first.
+    if (matchMedia('(max-width:820px)').matches) document.querySelector('details').open = false;
     for (const b of document.querySelectorAll('[data-reload]')) {
       b.addEventListener('click', () => {
         const f = document.getElementById(b.dataset.reload);
