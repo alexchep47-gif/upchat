@@ -44,7 +44,14 @@ void main() {
       // Centre it: aligned to the top it would sit under the glass header.
       await Scrollable.ensureVisible(tester.element(bubble), alignment: 0.5);
       await settle(tester);
-      await tester.longPress(bubble, warnIfMissed: false);
+      // Hold like a finger: on a slow emulator the 0.6 s of tester.longPress
+      // can end before the long-press timer fires.
+      final finger = await tester.startGesture(tester.getCenter(bubble));
+      for (var i = 0; i < 15; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      await finger.up();
       try {
         await pumpUntil(tester, find.byKey(action), timeout: const Duration(seconds: 5));
         await settle(tester);
