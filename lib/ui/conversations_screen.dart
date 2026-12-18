@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../app/mesh_controller.dart';
 import '../mesh/models.dart';
 import '../mesh/state/message_status.dart';
+import '../phone_mesh/phone_mesh.dart';
 import '../phone_mesh/phone_mesh_controller.dart';
 import 'chat_screen.dart';
 import 'phone_chat_screen.dart';
@@ -35,7 +36,18 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
       bottom: all.isEmpty ? null : SearchField(hint: 'Rechercher', onChanged: (v) => setState(() => _query = v)),
       slivers: [
         if (q.isEmpty && PhoneMeshController.instance != null)
-          SliverToBoxAdapter(child: _PhonesTile(phones: PhoneMeshController.instance!)),
+          SliverToBoxAdapter(
+            child: ListenableBuilder(
+              listenable: PhoneMeshController.instance!,
+              builder: (context, _) {
+                final phones = PhoneMeshController.instance!;
+                return Column(children: [
+                  _PhonesTile(phones: phones),
+                  for (final c in phones.conversations) _PhonesTile(phones: phones, conversation: c),
+                ]);
+              },
+            ),
+          ),
         if (all.isEmpty)
           SliverToBoxAdapter(
             child: EmptyState(
@@ -214,84 +226,103 @@ class SearchField extends StatelessWidget {
 }
 
 
-/// Pinned first row: the chat with the phones around (no radio needed).
+/// Pinned first row: the chat with the phones around (no radio needed);
+/// with [conversation], a private conversation with one of them.
 class _PhonesTile extends StatelessWidget {
-  const _PhonesTile({required this.phones});
+  const _PhonesTile({required this.phones, this.conversation});
   final PhoneMeshController phones;
+  final PhoneConversation? conversation;
 
   @override
   Widget build(BuildContext context) {
     final t = UpTokens.of(context);
-    return ListenableBuilder(
-      listenable: phones,
-      builder: (context, _) {
-        final last = phones.messages.lastOrNull;
-        final n = phones.peers.length;
-        final preview = last != null
-            ? '${last.mine ? 'Moi' : last.nickname} : ${last.text}'
-            : phones.running
-                ? (n == 0 ? 'Recherche de téléphones proches…' : '$n téléphone${n > 1 ? 's' : ''} à portée')
-                : 'Sans radio ni Internet, en Bluetooth';
-        return Material(
-          color: Colors.transparent,
-          child: InkWell(
-            key: const Key('conv-phones'),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => ChangeNotifierProvider.value(value: phones, child: const PhoneChatScreen()),
-            )),
-            child: Padding(
-              padding: const EdgeInsets.only(left: 12),
-              child: Row(
-                children: [
-                  const Avatar(label: '', seed: 7, size: 56, icon: Icons.phonelink_ring_rounded),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(0, 10, 14, 10),
-                      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.separator, width: 0.5))),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+    final c = conversation;
+    final PhoneMessage? last;
+    final String title;
+    final String preview;
+    final int unread;
+    final bool live;
+    if (c == null) {
+      last = phones.messages.lastOrNull;
+      final n = phones.peers.length;
+      title = 'Téléphones proches';
+      unread = phones.publicUnread;
+      live = phones.running;
+      preview = last != null
+          ? '${last.mine ? 'Moi' : last.nickname} : ${last.text}'
+          : phones.running
+              ? (n == 0 ? 'Recherche de téléphones…' : '$n téléphone${n > 1 ? 's' : ''} à portée')
+              : 'Sans radio ni Internet, en Bluetooth';
+    } else {
+      last = c.last;
+      title = c.name;
+      unread = c.unread;
+      live = phones.running && phones.inRange(c.peer);
+      preview = '${c.last.mine ? 'Moi : ' : ''}${c.last.text}';
+    }
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: Key(c == null ? 'conv-phones' : 'conv-phone-${c.peer}'),
+        onTap: () => openPhoneChat(Navigator.of(context), phones, peer: c?.peer),
+        child: Padding(
+          padding: const EdgeInsets.only(left: 12),
+          child: Row(
+            children: [
+              c == null
+                  ? const Avatar(label: '', seed: 7, size: 56, icon: Icons.phonelink_ring_rounded)
+                  : Avatar(label: c.name.isEmpty ? '?' : c.name.substring(0, 1).toUpperCase(), seed: c.peer.hashCode, size: 56),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(0, 10, 14, 10),
+                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.separator, width: 0.5))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text('Téléphones proches',
-                                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text, letterSpacing: -0.3)),
-                              ),
-                              if (phones.running)
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  margin: const EdgeInsets.only(right: 6),
-                                  decoration: const BoxDecoration(color: Color(0xFF30A46C), shape: BoxShape.circle),
-                                ),
-                              if (last != null)
-                                Text(listTime(last.time),
-                                    style: TextStyle(fontSize: 14, color: phones.unread > 0 ? UpTokens.accent : t.textSecondary)),
-                            ],
+                          if (c != null) ...[
+                            Icon(Icons.lock_rounded, size: 14, color: t.textSecondary),
+                            const SizedBox(width: 4),
+                          ],
+                          Expanded(
+                            child: Text(title,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text, letterSpacing: -0.3)),
                           ),
-                          const SizedBox(height: 3),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(preview,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 15, color: t.textSecondary, height: 1.25)),
-                              ),
-                              if (phones.unread > 0) CountPill(phones.unread),
-                            ],
-                          ),
+                          if (live)
+                            Container(
+                              width: 8,
+                              height: 8,
+                              margin: const EdgeInsets.only(right: 6),
+                              decoration: const BoxDecoration(color: Color(0xFF30A46C), shape: BoxShape.circle),
+                            ),
+                          if (last != null)
+                            Text(listTime(last.time),
+                                style: TextStyle(fontSize: 14, color: unread > 0 ? UpTokens.accent : t.textSecondary)),
                         ],
                       ),
-                    ),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(preview,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 15, color: t.textSecondary, height: 1.25)),
+                          ),
+                          if (unread > 0) CountPill(unread),
+                        ],
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

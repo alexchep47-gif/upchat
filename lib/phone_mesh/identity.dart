@@ -110,6 +110,9 @@ class MeshIdentity {
     );
   }
 
+  /// The Noise key pair, for private sessions.
+  Future<SimpleKeyPair> noiseKeyPair() => X25519().newKeyPairFromSeed(_noiseSeed);
+
   Future<Uint8List> sign(Uint8List data) async =>
       Uint8List.fromList((await _ed25519.sign(data, keyPair: _signing)).bytes);
 

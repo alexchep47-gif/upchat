@@ -93,7 +93,9 @@ class _UpChatAppState extends State<UpChatApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     widget.controller.appInForeground = state == AppLifecycleState.resumed;
-    PhoneMeshController.instance?.appInForeground = state == AppLifecycleState.resumed;
+    final phones = PhoneMeshController.instance;
+    phones?.appInForeground = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.resumed && phones?.viewingPeer != null) phones!.markPrivateRead(phones.viewingPeer!);
     // Android may refuse the service while the app is in the background.
     if (state == AppLifecycleState.resumed) unawaited(BackgroundKeeper.instance?.sync());
   }

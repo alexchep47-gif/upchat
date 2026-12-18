@@ -13,9 +13,13 @@ import 'format.dart';
 import 'theme.dart';
 
 /// Chat with the phones around, over Bluetooth, without a radio or the
-/// Internet. Public room, compatible with bitchat's mesh chat.
+/// Internet. The public room, or with [peer] a private conversation
+/// encrypted end to end (both compatible with bitchat).
 class PhoneChatScreen extends StatefulWidget {
-  const PhoneChatScreen({super.key});
+  const PhoneChatScreen({super.key, this.peer});
+
+  /// The other phone's id, for a private conversation.
+  final String? peer;
 
   @override
   State<PhoneChatScreen> createState() => _PhoneChatScreenState();
@@ -30,15 +34,25 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
   void initState() {
     super.initState();
     _phones = context.read<PhoneMeshController>();
-    _phones.viewing = true;
-    _phones.markRead();
+    final peer = widget.peer;
+    if (peer == null) {
+      _phones.viewing = true;
+      _phones.markRead();
+    } else {
+      _phones.viewingPeer = peer;
+      _phones.markPrivateRead(peer);
+    }
     _phones.load();
     _text.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
-    _phones.viewing = false;
+    if (widget.peer == null) {
+      _phones.viewing = false;
+    } else if (_phones.viewingPeer == widget.peer) {
+      _phones.viewingPeer = null;
+    }
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -54,7 +68,11 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
     if (text.isEmpty) return;
     _text.clear();
     try {
-      await _phones.send(text);
+      if (widget.peer != null) {
+        await _phones.sendPrivate(widget.peer!, text);
+      } else {
+        await _phones.send(text);
+      }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     }
@@ -90,17 +108,41 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
     );
   }
 
+  void _showKeys() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => ChangeNotifierProvider.value(value: _phones, child: _KeysSheet(peer: widget.peer!)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.watch<PhoneMeshController>();
     final t = UpTokens.of(context);
     final peers = p.peers;
-    final subtitle = !p.running
-        ? 'Désactivé'
-        : peers.isEmpty
-            ? 'Recherche de téléphones…'
-            : '${peers.length} téléphone${peers.length > 1 ? 's' : ''} · ${p.directLinks} en direct';
-    final msgs = p.messages.reversed.toList();
+    final peer = widget.peer;
+    final String title;
+    final String subtitle;
+    final bool live;
+    if (peer != null) {
+      title = p.peerName(peer);
+      live = p.running && p.inRange(peer);
+      subtitle = !p.running
+          ? 'Désactivé'
+          : live
+              ? 'À portée · chiffré de bout en bout'
+              : 'Hors de portée · envoi à son retour';
+    } else {
+      title = 'Téléphones proches';
+      live = p.running && peers.isNotEmpty;
+      subtitle = !p.running
+          ? 'Désactivé'
+          : peers.isEmpty
+              ? 'Recherche de téléphones…'
+              : '${peers.length} téléphone${peers.length > 1 ? 's' : ''} · ${p.directLinks} en direct';
+    }
+    final msgs = (peer == null ? p.messages : p.thread(peer)).reversed.toList();
     return Scaffold(
       backgroundColor: t.background,
       body: SafeArea(
@@ -115,38 +157,68 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
                   Expanded(
                     child: Column(
                       children: [
-                        Text('Téléphones proches',
-                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text)),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (peer != null) ...[
+                              Icon(Icons.lock_rounded, size: 14, color: t.textSecondary),
+                              const SizedBox(width: 4),
+                            ],
+                            Flexible(
+                              child: Text(title,
+                                  key: const Key('phone-title'),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text)),
+                            ),
+                          ],
+                        ),
                         Text(subtitle,
                             key: const Key('phone-subtitle'),
-                            style: TextStyle(fontSize: 13, color: p.running && peers.isNotEmpty ? UpTokens.accent : t.textSecondary)),
+                            style: TextStyle(fontSize: 13, color: live ? UpTokens.accent : t.textSecondary)),
                       ],
                     ),
                   ),
-                  UpIconButton(
-                    key: const Key('phone-peers'),
-                    icon: Icons.people_alt_rounded,
-                    tooltip: 'Téléphones proches',
-                    onTap: _showPeers,
-                  ),
+                  if (peer == null)
+                    UpIconButton(
+                      key: const Key('phone-peers'),
+                      icon: Icons.people_alt_rounded,
+                      tooltip: 'Téléphones proches',
+                      onTap: _showPeers,
+                    )
+                  else
+                    UpIconButton(
+                      key: const Key('phone-keys'),
+                      icon: Icons.verified_user_rounded,
+                      tooltip: 'Chiffrement',
+                      onTap: _showKeys,
+                    ),
                 ],
               ),
             ),
             Expanded(
-              child: !p.running && p.messages.isEmpty
+              child: peer == null && !p.running && p.messages.isEmpty
                   ? _Intro(controller: p, onStart: _start, onRename: _rename)
                   : ListView.builder(
                       key: const Key('phone-messages'),
                       reverse: true,
                       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                      itemCount: msgs.length + (p.running ? 0 : 1),
+                      itemCount: msgs.length + 1 + (p.running ? 0 : 1),
                       itemBuilder: (context, i) {
-                        if (i == msgs.length) return _OffBanner(controller: p, onStart: _start);
+                        if (i == msgs.length) {
+                          return peer == null ? const SizedBox.shrink() : _PrivateNote(name: title);
+                        }
+                        if (i == msgs.length + 1) return _OffBanner(controller: p, onStart: _start);
                         return _Bubble(message: msgs[i]);
                       },
                     ),
             ),
-            if (p.running) _PhoneComposer(controller: _text, focus: _focus, onSend: _send),
+            if (p.running)
+              _PhoneComposer(
+                controller: _text,
+                focus: _focus,
+                onSend: _send,
+                hint: peer == null ? 'Message aux téléphones proches' : 'Message privé à $title',
+              ),
             if (!p.running) SizedBox(height: MediaQuery.paddingOf(context).bottom),
           ],
         ),
@@ -248,18 +320,113 @@ class _Bubble extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (!m.mine)
+              if (!m.mine && !m.isPrivate)
                 Text(m.nickname,
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _colorFor(m.from))),
               Text(m.text, style: TextStyle(fontSize: 16.5, color: fg, height: 1.25)),
               const SizedBox(height: 2),
-              Text(
-                [listTime(m.time), if (!m.mine && m.hops > 0) 'via ${m.hops} téléphone${m.hops > 1 ? 's' : ''}'].join(' · '),
-                style: TextStyle(fontSize: 11.5, color: fg.withValues(alpha: 0.6)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    [
+                      listTime(m.time),
+                      if (!m.mine && m.hops > 0) 'via ${m.hops} téléphone${m.hops > 1 ? 's' : ''}',
+                      if (m.mine && m.isPrivate) _statusLabel(m.status),
+                    ].join(' · '),
+                    key: m.isPrivate && m.mine ? Key('phone-status-${m.id}') : null,
+                    style: TextStyle(fontSize: 11.5, color: fg.withValues(alpha: 0.6)),
+                  ),
+                  if (m.mine && m.isPrivate && m.status >= PrivateStatus.delivered) ...[
+                    const SizedBox(width: 3),
+                    Icon(Icons.done_all_rounded,
+                        size: 14, color: m.status == PrivateStatus.read ? UpTokens.accent : fg.withValues(alpha: 0.6)),
+                  ],
+                ],
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+String _statusLabel(int status) => switch (status) {
+      PrivateStatus.sending => 'en attente',
+      PrivateStatus.sent => 'envoyé',
+      PrivateStatus.delivered => 'reçu',
+      _ => 'lu',
+    };
+
+/// Top of a private conversation: who can read it.
+class _PrivateNote extends StatelessWidget {
+  const _PrivateNote({required this.name});
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+      child: Column(
+        children: [
+          Icon(Icons.lock_rounded, color: t.textSecondary, size: 20),
+          const SizedBox(height: 6),
+          Text(
+            'Messages chiffrés de bout en bout : seuls toi et $name pouvez les lire. '
+            'Les téléphones qui les relaient ne voient rien.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: t.textSecondary, height: 1.3),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The keys of a private conversation, to check in person that nobody
+/// sits in between.
+class _KeysSheet extends StatelessWidget {
+  const _KeysSheet({required this.peer});
+  final String peer;
+
+  static String _groups(String hex) =>
+      [for (var i = 0; i < 32 && i < hex.length; i += 4) hex.substring(i, i + 4)].join(' ').toUpperCase();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.watch<PhoneMeshController>();
+    final t = UpTokens.of(context);
+    final theirs = p.fingerprint(peer);
+    return SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text('Chiffrement de bout en bout', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: t.text)),
+          ),
+          InsetGroup(
+            footer: 'Pour être sûr de parler au bon téléphone, comparez vos empreintes de vive voix : '
+                'chacun doit voir chez l’autre la même suite de caractères.',
+            children: [
+              InsetRow(
+                key: const Key('phone-their-fingerprint'),
+                icon: Icons.fingerprint_rounded,
+                iconColor: UpTokens.accent,
+                title: 'Son empreinte',
+                subtitle: theirs == null ? 'Connue après le premier échange' : _groups(theirs),
+              ),
+              InsetRow(
+                icon: Icons.fingerprint_rounded,
+                iconColor: t.textSecondary,
+                title: 'Mon empreinte',
+                subtitle: _groups(p.myFingerprint),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -300,6 +467,17 @@ class _PeersSheet extends StatelessWidget {
               leading: Avatar(label: peer.nickname.isEmpty ? '?' : peer.nickname.substring(0, 1), seed: peer.id.hashCode, size: 40),
               title: Text(peer.nickname),
               subtitle: Text('${peer.direct ? 'En direct' : 'Par relais'} · vu ${listTime(peer.lastSeen)}'),
+              trailing: const Icon(Icons.lock_outline_rounded, size: 20),
+              onTap: () {
+                final nav = Navigator.of(context);
+                nav.pop();
+                openPhoneChat(nav, p, peer: peer.id);
+              },
+            ),
+          if (peers.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
+              child: Text('Touche un téléphone pour lui écrire en privé.', style: TextStyle(fontSize: 13, color: t.textSecondary)),
             ),
           InsetGroup(
             children: [
@@ -330,10 +508,11 @@ class _PeersSheet extends StatelessWidget {
 }
 
 class _PhoneComposer extends StatelessWidget {
-  const _PhoneComposer({required this.controller, required this.focus, required this.onSend});
+  const _PhoneComposer({required this.controller, required this.focus, required this.onSend, required this.hint});
   final TextEditingController controller;
   final FocusNode focus;
   final VoidCallback onSend;
+  final String hint;
 
   @override
   Widget build(BuildContext context) {
@@ -362,11 +541,11 @@ class _PhoneComposer extends StatelessWidget {
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => ok ? onSend() : null,
                     style: TextStyle(fontSize: 17, color: t.text),
-                    decoration: const InputDecoration(
-                      hintText: 'Message aux téléphones proches',
+                    decoration: InputDecoration(
+                      hintText: hint,
                       filled: false,
                       border: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
                     ),
                   ),
                 ),
@@ -392,3 +571,8 @@ class _PhoneComposer extends StatelessWidget {
     );
   }
 }
+
+/// Opens the public room, or the private conversation with [peer].
+Future<void> openPhoneChat(NavigatorState nav, PhoneMeshController phones, {String? peer}) => nav.push(MaterialPageRoute<void>(
+      builder: (_) => ChangeNotifierProvider.value(value: phones, child: PhoneChatScreen(peer: peer)),
+    ));

@@ -11,6 +11,9 @@ class MemoryAir {
   final _pending = <Future<void>>[];
   int largest = 0;
 
+  /// Every packet sent, as on the air.
+  final log = <Uint8List>[];
+
   MemoryNode node(String name, List<String> neighbours) => _nodes[name] = MemoryNode(this, name, neighbours);
 
   Future<void> settle() async {
@@ -65,6 +68,7 @@ class MemoryNode implements PhoneMeshTransport {
   Future<void> send(Uint8List packet, {String? except}) async {
     if (!on) return;
     if (packet.length > air.largest) air.largest = packet.length;
+    air.log.add(Uint8List.fromList(packet));
     for (final n in neighbours) {
       if (n == except) continue;
       final to = air._nodes[n]!;

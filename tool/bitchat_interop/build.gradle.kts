@@ -30,6 +30,10 @@ val bitchatFiles = listOf(
     "mesh/AnnouncementIdentityValidator.kt",
     "mesh/MeshPacketUtils.kt",
     "noise/NoisePeerIdentity.kt",
+    "noise/NoiseSession.kt",
+    "noise/NoiseSessionManager.kt",
+    "noise/southernstorm/**",
+    "model/NoiseEncrypted.kt",
     "sync/PacketIdUtil.kt",
     "util/AppConstants.kt",
     "util/ByteArrayExtensions.kt",
@@ -41,6 +45,8 @@ val copyBitchat by tasks.registering(Copy::class) {
 }
 
 sourceSets["main"].kotlin.srcDir(layout.buildDirectory.dir("bitchat-src"))
+sourceSets["main"].java.srcDir(layout.buildDirectory.dir("bitchat-src"))
 tasks.named("compileKotlin") { dependsOn(copyBitchat) }
+tasks.named("compileJava") { dependsOn(copyBitchat) }
 
 application { mainClass.set("interop.MainKt") }

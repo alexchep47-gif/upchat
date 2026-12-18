@@ -71,11 +71,14 @@ jobs:
       - name: Compiler le décodeur de bitchat
         working-directory: tool/bitchat_interop
         run: gradle -q installDist
-      - name: Les paquets de bitchat lus par UpChat
+      - name: Paquets publics et messages privés chiffrés avec bitchat
         run: |
           # Fresh packets from bitchat's own encoder, not the committed copy.
           tool/bitchat_interop/build/install/bitchat-interop/bin/bitchat-interop gen test/fixtures/bitchat_packets.json
-          flutter test test/phone_mesh --reporter expanded
+          # Includes the private messages (Noise) against a bitchat phone
+          # built from bitchat's own session code.
+          BITCHAT_INTEROP="$PWD/tool/bitchat_interop/build/install/bitchat-interop/bin/bitchat-interop" \
+            flutter test test/phone_mesh --reporter expanded
       - name: Les paquets d'UpChat lus par bitchat
         run: tool/bitchat_interop/build/install/bitchat-interop/bin/bitchat-interop check build/upchat_packets.json
 

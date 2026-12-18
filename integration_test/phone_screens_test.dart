@@ -75,7 +75,9 @@ void main() {
             ChangeNotifierProvider<MeshController>.value(value: radio),
             ChangeNotifierProvider<PhoneMeshController>.value(value: me),
           ],
+          // A new app each time: no route or sheet left from the last one.
           child: MaterialApp(
+            key: UniqueKey(),
             debugShowCheckedModeBanner: false,
             theme: UpTheme.light().copyWith(textTheme: UpTheme.light().textTheme.apply(fontFamily: 'Roboto')),
             darkTheme: UpTheme.dark().copyWith(textTheme: UpTheme.dark().textTheme.apply(fontFamily: 'Roboto')),
@@ -137,10 +139,43 @@ void main() {
     await tester.tap(find.byKey(const Key('phone-peers')));
     await settle(tester);
     await shot('phones-4-a-portee');
+    // Close the sheet (tap above it).
+    await tester.tapAt(const Offset(200, 120));
+    await settle(tester);
 
     // 5. Dark mode.
     await show(const PhoneChatScreen(), mode: ThemeMode.dark);
     await shot('phones-5-discussion-sombre');
+
+    // 6. Private conversation with Chloé (two phones away): tap her in the list.
+    await show(const PhoneChatScreen());
+    await tester.tap(find.byKey(const Key('phone-peers')));
+    await settle(tester);
+    await tester.tap(find.byKey(Key('phone-peer-${chloe.myId}')));
+    await settle(tester);
+    await mesh(() async {
+      await me.sendPrivate(chloe.myId, 'Tu peux prendre la trousse de secours en passant ?');
+      await air.settle();
+    });
+    await mesh(() => chloe.markPrivateRead(me.mesh!.myId));
+    await mesh(() async {
+      await chloe.sendPrivate(me.mesh!.myId, 'Oui, je l’ai. Code du cadenas : 4821');
+      await air.settle();
+    });
+    await mesh(() => me.sendPrivate(chloe.myId, 'Merci 🙏'));
+    await shot('phones-6-prive');
+
+    // 7. The keys, to compare in person.
+    await tester.tap(find.byKey(const Key('phone-keys')));
+    await settle(tester);
+    await shot('phones-7-empreintes');
+
+    // 8. The conversations list with the private conversation.
+    await show(const ConversationsScreen(), mode: ThemeMode.light);
+    await shot('phones-8-liste-prive');
+
+    expect(chloe.messages.where((m) => m.isPrivate && m.text.startsWith('Tu peux prendre')), hasLength(1));
+    expect(bruno.messages.where((m) => m.isPrivate), isEmpty, reason: 'Bruno relaie sans lire');
 
     expect(me.messages.where((m) => m.nickname == 'Chloé').single.hops, 1, reason: 'relayé par Bruno');
     expect(chloe.messages.where((m) => m.text.startsWith('Oui, je te reçois')).single.hops, 1);

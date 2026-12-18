@@ -22,9 +22,11 @@ import kotlin.system.exitProcess
  * check <in.json>  : packets made by UpChat, read and verified by bitchat's code.
  */
 fun main(args: Array<String>) {
+    System.setOut(java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.out), true, "UTF-8"))
     when (args.getOrNull(0)) {
         "gen" -> gen(File(args[1]))
         "check" -> check(File(args[1]))
+        "noise-peer" -> noisePeer()
         else -> { System.err.println("usage: gen|check <file>"); exitProcess(2) }
     }
 }

@@ -32,16 +32,55 @@ class PhoneMeshController extends ChangeNotifier {
   String? error;
   bool starting = false;
 
-  /// The chat screen is open (no notification then).
+  /// The public room is on screen (no notification then).
   bool viewing = false;
+
+  /// The private conversation on screen, if any.
+  String? viewingPeer;
   bool appInForeground = true;
-  int unread = 0;
+  int publicUnread = 0;
+  final Map<String, int> privateUnread = {};
+
+  /// Everything unread (public room and private conversations).
+  int get unread => publicUnread + privateUnread.values.fold(0, (a, b) => a + b);
 
   PhoneMesh? get mesh => _mesh;
   bool get running => _mesh?.running ?? false;
   bool get enabled => store?.setting<bool>(enabledKey) ?? false;
   String get nickname => _mesh?.identity.nickname ?? '';
-  List<PhoneMessage> get messages => _mesh?.messages ?? const [];
+  /// The public room.
+  List<PhoneMessage> get messages => [for (final m in _mesh?.messages ?? const <PhoneMessage>[]) if (!m.isPrivate) m];
+
+  /// The private conversation with [peer].
+  List<PhoneMessage> thread(String peer) => [for (final m in _mesh?.messages ?? const <PhoneMessage>[]) if (m.peer == peer) m];
+
+  /// Private conversations, most recent first.
+  List<PhoneConversation> get conversations {
+    final last = <String, PhoneMessage>{};
+    for (final m in _mesh?.messages ?? const <PhoneMessage>[]) {
+      if (m.peer != null) last[m.peer!] = m;
+    }
+    return [
+      for (final e in last.entries)
+        PhoneConversation(peer: e.key, name: peerName(e.key), last: e.value, unread: privateUnread[e.key] ?? 0),
+    ]..sort((a, b) => b.last.time.compareTo(a.last.time));
+  }
+
+  /// The name of [peer]: as it announces itself now, else as last seen.
+  String peerName(String peer) {
+    final live = _mesh?.peers[peer]?.nickname;
+    if (live != null) return live;
+    for (final m in (_mesh?.messages ?? const <PhoneMessage>[]).reversed) {
+      if (m.peer == peer && m.peerName != null) return m.peerName!;
+    }
+    return peer.substring(0, 8);
+  }
+
+  /// The phone is in range now (heard in the last minutes).
+  bool inRange(String peer) => peers.any((p) => p.id == peer);
+  bool hasSession(String peer) => _mesh?.hasSession(peer) ?? false;
+  String? fingerprint(String peer) => _mesh?.fingerprint(peer);
+  String get myFingerprint => _mesh == null ? '' : _mesh!.myFingerprint;
   List<MeshPeer> get peers => _mesh?.activePeers ?? const [];
   int get directLinks => _mesh?.directLinks ?? 0;
 
@@ -65,7 +104,7 @@ class PhoneMeshController extends ChangeNotifier {
       identity: identity,
       transport: _transport!,
       history: history,
-      onSave: (all) => unawaited(store?.setSetting('phone_mesh_messages', [for (final m in all.skip(max(0, all.length - 300))) m.toJson()])),
+      onSave: (all) => unawaited(store?.setSetting('phone_mesh_messages', [for (final m in all.skip(max(0, all.length - 600))) m.toJson()])),
     )..addListener(notifyListeners);
     _sub = _mesh!.received.listen(_onMessage);
     final t = _transport;
@@ -110,16 +149,41 @@ class PhoneMeshController extends ChangeNotifier {
 
   Future<PhoneMessage> send(String text) => _mesh!.send(text);
 
+  Future<PhoneMessage> sendPrivate(String peer, String text) => _mesh!.sendPrivate(peer, text);
+
+  static String privateConversation(String peer) => '$conversation:$peer';
+
   void markRead() {
-    if (unread == 0) return;
-    unread = 0;
+    if (publicUnread == 0) return;
+    publicUnread = 0;
     unawaited(notifier?.clear(conversation));
     notifyListeners();
   }
 
+  /// The conversation with [peer] is read: clears the count and sends read
+  /// receipts.
+  void markPrivateRead(String peer) {
+    if ((privateUnread.remove(peer) ?? 0) > 0) {
+      unawaited(notifier?.clear(privateConversation(peer)));
+      notifyListeners();
+    }
+    unawaited(_mesh?.markPrivateRead(peer));
+  }
+
   void _onMessage(PhoneMessage m) {
+    final peer = m.peer;
+    if (peer != null) {
+      if (viewingPeer == peer && appInForeground) {
+        markPrivateRead(peer);
+        return;
+      }
+      privateUnread[peer] = (privateUnread[peer] ?? 0) + 1;
+      unawaited(notifier?.show(conversation: privateConversation(peer), title: '${m.nickname} · message privé', body: m.text));
+      notifyListeners();
+      return;
+    }
     if (viewing && appInForeground) return;
-    unread++;
+    publicUnread++;
     unawaited(notifier?.show(conversation: conversation, title: '${m.nickname} · téléphones proches', body: m.text));
     notifyListeners();
   }
@@ -131,4 +195,12 @@ class PhoneMeshController extends ChangeNotifier {
     _mesh?.dispose();
     super.dispose();
   }
+}
+
+class PhoneConversation {
+  PhoneConversation({required this.peer, required this.name, required this.last, required this.unread});
+  final String peer;
+  final String name;
+  final PhoneMessage last;
+  final int unread;
 }

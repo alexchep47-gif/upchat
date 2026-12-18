@@ -91,6 +91,81 @@ void main() {
     expect(a.peers.containsKey(c.myId), isFalse);
     expect(b.peers.containsKey(c.myId), isFalse);
   });
-}
 
-/// In-memory links between named phones.
+  group('private messages', () {
+    bool leaked(String text) {
+      final needle = utf8.encode(text);
+      for (final pkt in air.log) {
+        for (var i = 0; i + needle.length <= pkt.length; i++) {
+          var same = true;
+          for (var j = 0; j < needle.length && same; j++) {
+            same = pkt[i + j] == needle[j];
+          }
+          if (same) return true;
+        }
+      }
+      return false;
+    }
+
+    test('reach the phone two hops away, encrypted, with delivery and read receipts', () async {
+      final sent = await a.sendPrivate(c.myId, 'Rendez-vous au refuge, seul toi le sais');
+      await air.settle();
+      final got = c.messages.where((m) => m.peer == a.myId).toList();
+      expect(got.map((m) => m.text), ['Rendez-vous au refuge, seul toi le sais']);
+      expect(got.single.hops, 1, reason: 'relayé par Bruno');
+      expect(b.messages.where((m) => m.isPrivate), isEmpty, reason: 'Bruno relaie sans pouvoir lire');
+      expect(leaked('Rendez-vous'), isFalse, reason: 'jamais en clair sur les ondes');
+      expect(sent.status, PrivateStatus.delivered);
+      expect(a.hasSession(c.myId) && c.hasSession(a.myId), isTrue);
+      expect(a.fingerprint(c.myId), c.myFingerprint);
+
+      await c.markPrivateRead(a.myId);
+      await air.settle();
+      expect(sent.status, PrivateStatus.read);
+
+      final back = await c.sendPrivate(a.myId, 'Bien reçu');
+      await air.settle();
+      expect(a.messages.where((m) => m.peer == c.myId && !m.mine).map((m) => m.text), ['Bien reçu']);
+      expect(back.status, PrivateStatus.delivered);
+    });
+
+    test('both phones starting at once still end with one session', () async {
+      final x = a.sendPrivate(c.myId, 'de A');
+      final y = c.sendPrivate(a.myId, 'de C');
+      await Future.wait([x, y]);
+      await air.settle();
+      await air.settle();
+      expect(c.messages.where((m) => m.peer == a.myId && !m.mine).map((m) => m.text), ['de A']);
+      expect(a.messages.where((m) => m.peer == c.myId && !m.mine).map((m) => m.text), ['de C']);
+    });
+
+    test('a phone that restarted (session lost) gets the next messages', () async {
+      await a.sendPrivate(c.myId, 'avant');
+      await air.settle();
+      // Chloé restarts: same identity, no session in memory.
+      await c.stop();
+      c.dispose();
+      c = PhoneMesh(identity: c.identity, transport: air.node('C', ['B']));
+      await c.start();
+      await air.settle();
+      final m = await a.sendPrivate(c.myId, 'après redémarrage');
+      await air.settle();
+      await air.settle();
+      expect(c.messages.where((x) => x.peer == a.myId).map((x) => x.text), contains('après redémarrage'));
+      expect(m.status, PrivateStatus.delivered);
+    });
+
+    test('a message to a phone out of range waits and goes when it is back', () async {
+      await c.stop();
+      await air.settle();
+      final m = await a.sendPrivate(c.myId, 'quand tu reviens');
+      await air.settle();
+      expect(m.status, PrivateStatus.sending);
+      await c.start();
+      await air.settle();
+      await air.settle();
+      expect(c.messages.where((x) => x.peer == a.myId).map((x) => x.text), ['quand tu reviens']);
+      expect(m.status, PrivateStatus.delivered);
+    });
+  });
+}
