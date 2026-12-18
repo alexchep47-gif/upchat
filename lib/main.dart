@@ -14,6 +14,7 @@ import 'app/update_service.dart';
 import 'meshcore/links.dart';
 import 'meshcore/meshcore_controller.dart';
 import 'phone_mesh/phone_mesh_controller.dart';
+import 'phone_mesh/twin/twin_transport.dart';
 import 'platform/background.dart';
 import 'platform/ble_link.dart';
 import 'platform/permissions.dart';
@@ -22,6 +23,15 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // web/twin.html: two phones side by side in one browser, each with its own
+  // storage, linked by a browser channel in place of Bluetooth.
+  final twin = kIsWeb ? Uri.base.queryParameters['twin'] : null;
+  final twinTransport =
+      twin == null ? null : makeTwinTransport(twin, viaParent: Uri.base.queryParameters['relay'] == 'parent');
+  if (twinTransport != null) {
+    LocalStore.namespace = 'twin_${twin}_';
+    LocalStore.memoryOnly = true;
+  }
   // Already open when a desktop test opened it with initForTest.
   if (!LocalStore.instance.isOpen) await LocalStore.instance.init();
   await loadAppVersion();
@@ -37,7 +47,9 @@ Future<void> main() async {
   // Phone-to-phone chat (Android): back on at launch if it was on.
   final phones = defaultTargetPlatform == TargetPlatform.android && !kIsWeb
       ? PhoneMeshController(store: LocalStore.instance, notifier: notifier)
-      : null;
+      : twinTransport != null
+          ? PhoneMeshController(store: LocalStore.instance, notifier: notifier, transport: () => twinTransport)
+          : null;
   PhoneMeshController.instance = phones;
   if (phones != null) BackgroundKeeper.instance!.attachPhones(phones);
   final meshcore = MeshCoreController.instance = MeshCoreController(

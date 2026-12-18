@@ -14,7 +14,20 @@ class LocalStore {
   LocalStore._();
   static final LocalStore instance = LocalStore._();
 
-  static const _keyName = 'upchat_hive_key_v2';
+  static const _keyBase = 'upchat_hive_key_v2';
+
+  /// Prefix of every stored box. Empty in the app; set for each of the two
+  /// phones of the web test page (web/twin.html), which share one browser.
+  static String namespace = '';
+  static String get _keyName => '$namespace$_keyBase';
+
+  /// Keeps everything in memory only (the web test page: its frame may
+  /// refuse browser storage, and each reload starts afresh).
+  static bool memoryOnly = false;
+
+  Future<Box<dynamic>> _open(String name) => memoryOnly
+      ? Hive.openBox<dynamic>('$namespace$name', bytes: Uint8List(0))
+      : Hive.openBox<dynamic>('$namespace$name', encryptionCipher: _cipher);
   late HiveAesCipher _cipher;
   Box<dynamic>? _settings;
   Box<dynamic>? _messages;
@@ -26,6 +39,11 @@ class LocalStore {
   bool get isOpen => _settings != null;
 
   Future<void> init() async {
+    if (memoryOnly) {
+      _cipher = HiveAesCipher(List<int>.filled(32, 7));
+      _settings = await _open('settings');
+      return;
+    }
     await Hive.initFlutter('upchat');
     const secure = FlutterSecureStorage();
     var encoded = await secure.read(key: _keyName);
@@ -34,7 +52,7 @@ class LocalStore {
       await secure.write(key: _keyName, value: encoded);
     }
     _cipher = HiveAesCipher(base64Decode(encoded));
-    _settings = await Hive.openBox<dynamic>('settings', encryptionCipher: _cipher);
+    _settings = await _open('settings');
   }
 
   /// Same storage in a plain folder with a fixed key, for tests on a computer
@@ -43,7 +61,7 @@ class LocalStore {
   Future<void> initForTest(String directory) async {
     Hive.init(directory);
     _cipher = HiveAesCipher(List<int>.filled(32, 7));
-    _settings = await Hive.openBox<dynamic>('settings', encryptionCipher: _cipher);
+    _settings = await _open('settings');
   }
 
   // ---- settings ----------------------------------------------------------
@@ -67,9 +85,9 @@ class LocalStore {
       await box?.close();
     }
     final suffix = myNodeNum.toRadixString(16);
-    _messages = await Hive.openBox<dynamic>('msgs_$suffix', encryptionCipher: _cipher);
-    _nodes = await Hive.openBox<dynamic>('nodes_$suffix', encryptionCipher: _cipher);
-    _waypoints = await Hive.openBox<dynamic>('wps_$suffix', encryptionCipher: _cipher);
+    _messages = await _open('msgs_$suffix');
+    _nodes = await _open('nodes_$suffix');
+    _waypoints = await _open('wps_$suffix');
     _radioNum = myNodeNum;
   }
 
@@ -154,8 +172,9 @@ class LocalStore {
     _waypoints = null;
     _radioNum = 0;
     await _settings?.clear();
+    if (memoryOnly) return;
     await Hive.deleteFromDisk();
     await Hive.initFlutter('upchat');
-    _settings = await Hive.openBox<dynamic>('settings', encryptionCipher: _cipher);
+    _settings = await _open('settings');
   }
 }
