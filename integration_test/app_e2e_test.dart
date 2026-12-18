@@ -274,7 +274,9 @@ void main() {
         debugPrint('UPCHAT_REOPEN');
         askedAt = DateTime.now();
       }
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      // Android shows the reopened window only after Flutter draws a frame,
+      // and in a test frames are drawn when the test pumps.
+      await tester.pump(const Duration(milliseconds: 300));
     }
     expect(mesh.appInForeground, isTrue, reason: 'fenêtre rouverte');
     await settle(tester);
