@@ -191,15 +191,36 @@ class MeshController extends ChangeNotifier {
 
   Future<void> connectNetwork(String hostPort) async {
     final parsed = TcpRadioLink.parse(hostPort);
-    await _remember(RadioKind.network, parsed.address, 'Wi‑Fi · ${parsed.host}');
-    await client.connect(() => TcpRadioLink.parse(hostPort));
+    await _connectRemembered(RadioKind.network, parsed.address, 'Wi‑Fi · ${parsed.host}', () => TcpRadioLink.parse(hostPort));
   }
 
   Future<void> connectBluetooth(String address, String name) async {
     final f = bleLinkFactory;
     if (f == null) throw RadioLinkException('Bluetooth indisponible');
-    await _remember(RadioKind.bluetooth, address, 'Bluetooth · $name');
-    await client.connect(() => f(address, name));
+    await _connectRemembered(RadioKind.bluetooth, address, 'Bluetooth · $name', () => f(address, name));
+  }
+
+  /// Connects, remembering the radio. A device that never worked as a radio
+  /// (a phone, earbuds…) is not kept: the previous radio stays the one
+  /// reconnected at startup, and nothing keeps retrying the device.
+  Future<void> _connectRemembered(RadioKind kind, String address, String label, RadioLinkFactory make) async {
+    final id = '${kind.name}|$address';
+    final worked = savedRadios.any((r) => r.id == id && r.nodeNum != null);
+    final before = savedRadios;
+    final prev = [for (final k in const ['radio_kind', 'radio_address', 'radio_label']) store?.setting<String>(k)];
+    await _remember(kind, address, label);
+    try {
+      await client.connect(make);
+    } catch (e) {
+      if (worked || state == RadioConnectionState.ready) rethrow;
+      final message = error ?? '$e';
+      await client.disconnect();
+      await store?.setSetting('radio_kind', prev[0]);
+      await store?.setSetting('radio_address', prev[1]);
+      await store?.setSetting('radio_label', prev[2]);
+      await _saveRadios(before);
+      throw RadioLinkException(message);
+    }
   }
 
   /// Reconnects to the radio used last time, if any. Called at startup only

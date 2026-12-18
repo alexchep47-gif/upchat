@@ -58,7 +58,7 @@ class BleRadioLink extends RadioLink {
     try {
       await device.connect(license: _fbpLicense, timeout: const Duration(seconds: 20), mtu: 512);
     } on FlutterBluePlusException catch (e) {
-      throw RadioLinkException('Connexion Bluetooth impossible : ${e.description ?? e.code}');
+      throw RadioLinkException(bleConnectError(e.description, e.code));
     } on TimeoutException {
       throw RadioLinkException('La radio ne répond pas en Bluetooth (trop loin ou éteinte ?)');
     }
@@ -306,4 +306,17 @@ class BleScanner {
 
   /// Rebuilds a device handle from a saved address, for reconnection.
   static BluetoothDevice deviceFromAddress(String address) => BluetoothDevice.fromId(address);
+}
+
+/// Plain words for a failed Bluetooth connection. Android reports most
+/// refusals as ANDROID_SPECIFIC_ERROR (GATT status 133): usually a device
+/// that is not a radio, or a radio already connected to another phone.
+String bleConnectError(String? description, Object? code) {
+  final raw = '${description ?? ''} ${code ?? ''}'.toUpperCase();
+  if (raw.contains('ANDROID_SPECIFIC_ERROR') || raw.contains('133')) {
+    return 'L’appareil a refusé la connexion. Seules les radios Meshtastic se connectent ici : '
+        'un téléphone, une montre ou des écouteurs ne peuvent pas. Si c’est bien une radio, '
+        'vérifie qu’aucun autre téléphone n’y est connecté, puis éteins-la et rallume-la.';
+  }
+  return 'Connexion Bluetooth impossible : ${description ?? code}';
 }

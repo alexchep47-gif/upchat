@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:upchat/app/mesh_controller.dart';
 import 'package:upchat/app/storage.dart';
 import 'package:upchat/mesh/state/connection_machine.dart';
+import 'package:upchat/mesh/transport/radio_link.dart';
+import 'package:upchat/platform/ble_link.dart';
 import 'package:upchat/platform/background.dart';
 
 void main() {
@@ -33,10 +36,16 @@ void main() {
     expect(mesh.currentRadioId, 'network|192.168.1.20:4403');
   });
 
-  test('radios are remembered, most recent first, and survive a restart; forgetting removes one', () async {
+  test('radios that worked are remembered, most recent first, and survive a restart; forgetting removes one', () async {
     final store = LocalStore.instance;
+    // Two radios that answered once (they have a node number).
+    await store.setSetting('radios', [
+      for (final (i, a) in [(1, '127.0.0.1:1'), (2, '127.0.0.2:1')])
+        SavedRadio(kind: RadioKind.network, address: a, label: 'Wi‑Fi · $a', nodeNum: i, lastUsed: DateTime(2026, 1, i))
+            .toJson(),
+    ]);
     final mesh = MeshController(store: store);
-    // A radio that cannot be reached is still remembered as tried.
+    // Offline right now: still remembered, as tried last.
     await mesh.connectNetwork('127.0.0.1:1').catchError((_) {});
     await mesh.disconnect();
     await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -53,6 +62,24 @@ void main() {
     await again.forgetSaved(again.savedRadios.single);
     expect(again.savedRadios, isEmpty);
     expect(again.currentRadioId, isNull);
+  });
+
+  test('a device that refuses the connection (not a radio) is not kept', () async {
+    final store = LocalStore.instance;
+    await store.setSetting('radios', [
+      SavedRadio(kind: RadioKind.network, address: '127.0.0.1:1', label: 'Wi‑Fi · 127.0.0.1', nodeNum: 7, lastUsed: DateTime(2026))
+          .toJson(),
+    ]);
+    await store.setSetting('radio_kind', 'network');
+    await store.setSetting('radio_address', '127.0.0.1:1');
+    await store.setSetting('radio_label', 'Wi‑Fi · 127.0.0.1');
+    final mesh = MeshController(store: store, bleLinkFactory: (a, n) => _Refusing());
+    Object? error;
+    await mesh.connectBluetooth('AA:BB:CC', 'C1 Pro').catchError((Object e) => error = e);
+    expect('$error', contains('Seules les radios Meshtastic'));
+    expect(mesh.state, RadioConnectionState.disconnected, reason: 'nothing keeps retrying the device');
+    expect(mesh.savedRadios.map((r) => r.address), ['127.0.0.1:1']);
+    expect(mesh.currentRadioId, 'network|127.0.0.1:1', reason: 'the radio reconnected at startup stays the same');
   });
 
   test('saved radio JSON round trip and bad entries', () {
@@ -112,4 +139,22 @@ void main() {
     await again;
     await mesh.disconnect();
   });
+}
+
+/// A Bluetooth device that refuses the connection, as Android reports it.
+class _Refusing extends RadioLink {
+  @override
+  String get label => 'Bluetooth · C1 Pro';
+  @override
+  String get address => 'AA:BB:CC';
+  @override
+  Stream<Uint8List> get frames => const Stream.empty();
+  @override
+  Future<void> get done => Completer<void>().future;
+  @override
+  Future<void> open() async => throw RadioLinkException(bleConnectError('ANDROID_SPECIFIC_ERROR', 133));
+  @override
+  Future<void> send(Uint8List toRadio) async {}
+  @override
+  Future<void> close() async {}
 }
