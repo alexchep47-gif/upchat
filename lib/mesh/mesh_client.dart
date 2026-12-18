@@ -92,6 +92,7 @@ class MeshClient {
   final _statusCtrl = StreamController<MeshMessage>.broadcast();
   final _changeCtrl = StreamController<void>.broadcast();
   final _noticeCtrl = StreamController<String>.broadcast();
+  final _proxyCtrl = StreamController<MqttProxyMessage>.broadcast();
 
   Stream<RadioConnectionState> get stateChanges => _stateCtrl.stream;
 
@@ -106,6 +107,10 @@ class MeshClient {
 
   /// Human readable notices from the radio (errors, warnings).
   Stream<String> get notices => _noticeCtrl.stream;
+
+  /// What the radio asks the phone to publish on the Internet (MQTT), when
+  /// the phone carries its Internet link.
+  Stream<MqttProxyMessage> get mqttProxyOut => _proxyCtrl.stream;
 
   final _waypointCtrl = StreamController<Waypoint>.broadcast();
 
@@ -288,6 +293,7 @@ class MeshClient {
     await _statusCtrl.close();
     await _changeCtrl.close();
     await _noticeCtrl.close();
+    await _proxyCtrl.close();
     await _waypointCtrl.close();
     await _heardCtrl.close();
   }
@@ -347,10 +353,12 @@ class MeshClient {
         if (n.message.isNotEmpty) _noticeCtrl.add(n.message);
       case FromRadioKind.packet:
         _onPacket(msg.packet!);
+      case FromRadioKind.mqttProxy:
+        _proxyCtrl.add(msg.mqttProxy!);
       default:
         break;
     }
-    if (msg.kind != FromRadioKind.logRecord && msg.kind != FromRadioKind.other) {
+    if (msg.kind != FromRadioKind.logRecord && msg.kind != FromRadioKind.other && msg.kind != FromRadioKind.mqttProxy) {
       _changeCtrl.add(null);
     }
   }
@@ -474,6 +482,7 @@ class MeshClient {
       hops: p.hopsTravelled,
       replyId: data.replyId,
       emoji: data.emoji,
+      viaInternet: p.viaMqtt,
     );
     _messageCtrl.add(msg);
   }
@@ -565,6 +574,12 @@ class MeshClient {
     if (_machine.state != RadioConnectionState.ready || _link == null) {
       throw RadioLinkException('Aucune radio connectée');
     }
+  }
+
+  /// Hands the radio a message that arrived from the Internet (MQTT).
+  Future<void> sendMqttProxy(MqttProxyMessage m) async {
+    _requireReady();
+    await _link!.send(ToRadio.mqttProxy(m).encode());
   }
 
   Future<void> _sendPacket(MeshPacket packet) async {

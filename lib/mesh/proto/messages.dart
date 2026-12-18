@@ -922,14 +922,20 @@ class ChannelSettings {
   bool get usesDefaultKey => psk.length == 1 && psk[0] == 1;
   bool get isEncrypted => psk.isNotEmpty;
 
-  ChannelSettings copyWith({String? name, Uint8List? psk, int? positionPrecision}) =>
+  ChannelSettings copyWith({
+    String? name,
+    Uint8List? psk,
+    int? positionPrecision,
+    bool? uplinkEnabled,
+    bool? downlinkEnabled,
+  }) =>
       ChannelSettings(
         channelNum: channelNum,
         psk: psk ?? this.psk,
         name: name ?? this.name,
         id: id,
-        uplinkEnabled: uplinkEnabled,
-        downlinkEnabled: downlinkEnabled,
+        uplinkEnabled: uplinkEnabled ?? this.uplinkEnabled,
+        downlinkEnabled: downlinkEnabled ?? this.downlinkEnabled,
         positionPrecision: positionPrecision ?? this.positionPrecision,
         isMuted: isMuted,
       );
@@ -1269,9 +1275,46 @@ class ToRadio {
   static ToRadio wantConfig(int nonce) =>
       ToRadio._((ProtoWriter()..optionalUint(3, nonce)).toBytes());
   static ToRadio disconnect() => ToRadio._((ProtoWriter()..optionalUint(4, 1)).toBytes());
+  static ToRadio mqttProxy(MqttProxyMessage m) => ToRadio._((ProtoWriter()..message(6, m.encode())).toBytes());
   static ToRadio heartbeat([int nonce = 0]) {
     final hb = ProtoWriter()..uint(1, nonce);
     return ToRadio._((ProtoWriter()..message(7, hb.toBytes())).toBytes());
+  }
+}
+
+/// A message the radio and the phone pass to each other when the phone
+/// carries the radio's Internet link (MQTT "client proxy").
+class MqttProxyMessage {
+  MqttProxyMessage({required this.topic, required this.data, this.retained = false});
+  final String topic;
+  final Uint8List data;
+  final bool retained;
+
+  Uint8List encode() {
+    final w = ProtoWriter()
+      ..string(1, topic)
+      ..bytes(2, data, always: true)
+      ..boolean(4, retained);
+    return w.toBytes();
+  }
+
+  static MqttProxyMessage decode(Uint8List raw) {
+    var topic = '';
+    var data = Uint8List(0);
+    var retained = false;
+    for (final f in ProtoReader(raw).fields()) {
+      switch (f.number) {
+        case 1:
+          topic = f.asString;
+        case 2:
+          data = f.asBytes;
+        case 3:
+          data = Uint8List.fromList(utf8.encode(f.asString));
+        case 4:
+          retained = f.asBool;
+      }
+    }
+    return MqttProxyMessage(topic: topic, data: data, retained: retained);
   }
 }
 
@@ -1311,6 +1354,7 @@ enum FromRadioKind {
   queueStatus,
   metadata,
   clientNotification,
+  mqttProxy,
   other,
 }
 
@@ -1328,6 +1372,7 @@ class FromRadio {
     this.queueStatus,
     this.metadata,
     this.notification,
+    this.mqttProxy,
   });
 
   final FromRadioKind kind;
@@ -1342,6 +1387,7 @@ class FromRadio {
   final QueueStatus? queueStatus;
   final DeviceMetadata? metadata;
   final ClientNotification? notification;
+  final MqttProxyMessage? mqttProxy;
 
   static FromRadio decode(Uint8List data) {
     var id = 0;
@@ -1371,6 +1417,8 @@ class FromRadio {
           return FromRadio._(kind: FromRadioKind.queueStatus, id: id, queueStatus: QueueStatus.decode(f.asBytes));
         case 13:
           return FromRadio._(kind: FromRadioKind.metadata, id: id, metadata: DeviceMetadata.decode(f.asBytes));
+        case 14:
+          return FromRadio._(kind: FromRadioKind.mqttProxy, id: id, mqttProxy: MqttProxyMessage.decode(f.asBytes));
         case 16:
           return FromRadio._(
             kind: FromRadioKind.clientNotification,

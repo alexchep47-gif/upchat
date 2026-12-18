@@ -13,6 +13,7 @@ import 'channels_screen.dart';
 import 'connect_screen.dart';
 import 'design/widgets.dart';
 import 'format.dart';
+import 'internet_bridge.dart';
 import 'meshcore_screens.dart';
 import 'radio_settings_screen.dart';
 import 'saved_radios.dart';
@@ -84,6 +85,7 @@ class RadioScreen extends StatelessWidget {
               ],
             ),
           ],
+          const InternetBridgeGroup(),
           const BackgroundGroup(),
           const _AppearanceGroup(),
           InsetGroup(

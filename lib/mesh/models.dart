@@ -211,6 +211,7 @@ class MeshMessage {
     this.hops,
     this.replyId = 0,
     this.emoji = 0,
+    this.viaInternet = false,
   });
 
   final int packetId;
@@ -227,6 +228,9 @@ class MeshMessage {
   final int? hops;
   final int replyId;
   final int emoji;
+
+  /// Reached our radio through an Internet bridge (MQTT), not over the air.
+  final bool viaInternet;
 
   bool get isDirect => to != broadcastAddr;
 
@@ -264,6 +268,7 @@ class MeshMessage {
         'hops': hops,
         'reply': replyId,
         'emoji': emoji,
+        if (viaInternet) 'net': true,
       };
 
   static MeshMessage fromJson(Map<dynamic, dynamic> j) {
@@ -293,6 +298,7 @@ class MeshMessage {
       hops: j['hops'] as int?,
       replyId: (j['reply'] as int?) ?? 0,
       emoji: (j['emoji'] as int?) ?? 0,
+      viaInternet: j['net'] == true,
     );
   }
 }

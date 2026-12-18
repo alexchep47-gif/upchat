@@ -4,7 +4,10 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../mesh/mesh_client.dart';
+import '../mesh/mqtt/broker.dart';
+import '../mesh/mqtt/mqtt_bridge.dart';
 import '../mesh/models.dart';
+import '../mesh/proto/config_fields.dart';
 import '../mesh/proto/messages.dart';
 import '../mesh/state/connection_machine.dart';
 import '../mesh/state/message_status.dart';
@@ -83,8 +86,9 @@ class ConversationSummary {
 /// App-level state: wraps [MeshClient], keeps the message history and node
 /// list persisted, tracks unread counts and raises notifications.
 class MeshController extends ChangeNotifier {
-  MeshController({MeshClient? client, this.store, this.notifier, this.bleLinkFactory})
+  MeshController({MeshClient? client, this.store, this.notifier, this.bleLinkFactory, BrokerConnector? brokerConnector})
       : client = client ?? MeshClient() {
+    bridge = MqttBridge(this.client, connector: brokerConnector);
     _subs.addAll([
       this.client.stateChanges.listen(_onState),
       this.client.messages.listen(_onMessage),
@@ -100,6 +104,9 @@ class MeshController extends ChangeNotifier {
   }
 
   final MeshClient client;
+
+  /// Carries the radio's Internet link when it asks for it (pont Internet).
+  late final MqttBridge bridge;
   final LocalStore? store;
   final MessageNotifier? notifier;
 
@@ -735,6 +742,78 @@ class MeshController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Internet bridge: when this phone has Internet, the radio's messages go
+  /// through it to the server and back (the firmware's "client proxy"
+  /// mode). Every enabled channel is relayed both ways; the radio keeps the
+  /// messages encrypted with the channel key.
+  bool get internetBridgeOn => bridge.wanted;
+
+  /// False when the radio drops messages that crossed the Internet (the
+  /// firmware's default), even when a nearby radio puts them on the air.
+  bool get acceptsInternetMessages {
+    final lora = client.configs[ConfigSection.lora];
+    return lora != null && !ConfigFields(lora.raw).boolean(104);
+  }
+
+  /// Lets this radio take messages that crossed the Internet. Needed on
+  /// radios near a bridge that have no Internet themselves.
+  Future<void> setAcceptInternetMessages(bool on) async {
+    final lora = client.configs[ConfigSection.lora];
+    if (lora == null) throw StateError('Réglages radio pas encore reçus');
+    final l = ConfigFields(lora.raw)..setBool(104, !on);
+    await client.applySettings(configs: [MeshConfig(ConfigSection.lora, l.encode())]);
+    notifyListeners();
+  }
+
+  Future<void> setInternetBridge(
+    bool on, {
+    String? address,
+    String? username,
+    String? password,
+    String? root,
+    bool? tls,
+  }) async {
+    final current = client.moduleConfigs[MqttModuleSettings.section];
+    final f = ConfigFields(current?.raw ?? Uint8List(0))
+      ..setBool(1, on)
+      ..setBool(9, on);
+    if (on) f.setBool(5, true); // the server only sees encrypted packets
+    if (address != null) f.setString(2, address);
+    if (username != null) f.setString(3, username);
+    if (password != null) f.setString(4, password);
+    if (tls != null) f.setBool(7, tls);
+    if (root != null) f.setString(8, root);
+    final channels = <MeshChannel>[
+      for (final ch in client.channels.values)
+        if (ch.isEnabled && (ch.settings.uplinkEnabled != on || ch.settings.downlinkEnabled != on))
+          MeshChannel(
+            index: ch.index,
+            role: ch.role,
+            settings: ch.settings.copyWith(uplinkEnabled: on, downlinkEnabled: on),
+          ),
+    ];
+    // Radios ignore what comes from the Internet by default, and only let
+    // their own messages go there once the owner agrees: turning the bridge
+    // on is that agreement.
+    final configs = <MeshConfig>[];
+    final lora = client.configs[ConfigSection.lora];
+    if (on && lora != null) {
+      final l = ConfigFields(lora.raw);
+      if (l.boolean(104) || !l.boolean(105)) {
+        l
+          ..setBool(104, false) // ignore_mqtt
+          ..setBool(105, true); // config_ok_to_mqtt
+        configs.add(MeshConfig(ConfigSection.lora, l.encode()));
+      }
+    }
+    await client.applySettings(
+      configs: configs,
+      moduleConfigs: [MeshConfig(MqttModuleSettings.section, f.encode())],
+      channels: channels,
+    );
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     for (final s in _subs) {
@@ -743,6 +822,7 @@ class MeshController extends ChangeNotifier {
     _refreshTimer?.cancel();
     _nodeSaveTimer?.cancel();
     _checkInTimer?.cancel();
+    bridge.dispose();
     unawaited(client.dispose());
     super.dispose();
   }

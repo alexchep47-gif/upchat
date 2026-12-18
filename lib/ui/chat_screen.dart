@@ -429,7 +429,8 @@ class _Bubble extends StatelessWidget {
 
     final meta = <String>[];
     if (!mine) {
-      if (m.hops != null) meta.add(m.hops == 0 ? 'direct' : '${m.hops} saut${m.hops! > 1 ? 's' : ''}');
+      if (m.viaInternet) meta.add('via Internet');
+      if (m.hops != null && !m.viaInternet) meta.add(m.hops == 0 ? 'direct' : '${m.hops} saut${m.hops! > 1 ? 's' : ''}');
       if (m.snr != null) meta.add('SNR ${m.snr!.toStringAsFixed(1)}');
     }
     meta.add(clock(m.time));
@@ -894,7 +895,8 @@ void showMessageDetails(BuildContext context, MeshMessage m) {
   final facts = <(String, String)>[
     ('Heure', '${dayLabel(m.time)} · ${clock(m.time)}'),
     if (!m.outgoing) ('Expéditeur', mesh.client.nodes[m.from]?.longName ?? _Bubble.nodeIdFromNumSafe(m.from)),
-    if (!m.outgoing && m.hops != null) ('Trajet', m.hops == 0 ? 'Reçu en direct' : '${m.hops} répétition${m.hops! > 1 ? 's' : ''} par d’autres radios'),
+    if (!m.outgoing && m.viaInternet) ('Trajet', 'Arrivé par Internet, puis par radio'),
+    if (!m.outgoing && m.hops != null && !m.viaInternet) ('Trajet', m.hops == 0 ? 'Reçu en direct' : '${m.hops} répétition${m.hops! > 1 ? 's' : ''} par d’autres radios'),
     if (m.snr != null) ('Signal (SNR)', '${m.snr!.toStringAsFixed(1)} dB'),
     if (m.rssi != null) ('Puissance (RSSI)', '${m.rssi} dBm'),
     ('Chiffrement', m.isDirect ? 'Privé, chiffré pour ce nœud' : 'Clé de « ${mesh.channelTitle(m.channel)} »'),

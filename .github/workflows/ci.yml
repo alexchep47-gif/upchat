@@ -83,10 +83,14 @@ jobs:
         run: pipx install meshtastic
       - name: Démarrer deux nœuds radio maillés
         run: ./tool/mesh_lab.sh
+      - name: Serveur Internet (MQTT) et une radio lointaine
+        run: ./tool/bridge_lab.sh
       - name: Tests de bout en bout (aucun mock)
         env:
           MESH_NODE_A: 127.0.0.1:4403
           MESH_NODE_B: 127.0.0.1:4404
+          MESH_NODE_C: 127.0.0.1:4405
+          MQTT_BROKER: 127.0.0.1:1883
         # One file at a time: a radio serves one API client at a time.
         run: flutter test --tags live test/live --concurrency=1 --reporter expanded
       - name: Journaux des radios
@@ -94,6 +98,8 @@ jobs:
         run: |
           docker logs upchat-node-a 2>&1 | tail -n 200 | grep -v 'msg=' || true
           docker logs upchat-node-b 2>&1 | tail -n 200 | grep -v 'msg=' || true
+          docker logs upchat-node-c 2>&1 | tail -n 200 | grep -v 'msg=' || true
+          docker logs upchat-broker 2>&1 | tail -n 50 || true
           tail -n 100 tool/meshcore_lab/build/run/*.log || true
 
   meshcore-live:
@@ -153,6 +159,8 @@ jobs:
         run: ./tool/mesh_lab.sh
       - name: Démarrer deux radios MeshCore
         run: MESHCORE_LAB_FRESH=1 ./tool/meshcore_lab.sh
+      - name: Serveur Internet (MQTT) et une radio lointaine
+        run: ./tool/bridge_lab.sh
       - name: Pré-compiler l'APK de test
         run: flutter build apk --debug
       - name: Lancer l'app sur l'émulateur Android 11
@@ -166,6 +174,7 @@ jobs:
           script: |
             ./tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_B=10.0.2.2:4404
             E2E_TEST=integration_test/meshcore_e2e_test.dart ./tool/e2e_android.sh emulator-5554 --dart-define=MESHCORE_NODE_A=10.0.2.2:5000 --dart-define=MESHCORE_NODE_B=10.0.2.2:5001
+            E2E_TEST=integration_test/bridge_e2e_test.dart ./tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_C=10.0.2.2:4405 --dart-define=MQTT_BROKER=10.0.2.2:1883
       - name: Captures Android
         if: always()
         uses: actions/upload-artifact@v4
@@ -186,4 +195,6 @@ jobs:
         run: |
           docker logs upchat-node-a 2>&1 | tail -n 200 | grep -v 'msg=' || true
           docker logs upchat-node-b 2>&1 | tail -n 200 | grep -v 'msg=' || true
+          docker logs upchat-node-c 2>&1 | tail -n 200 | grep -v 'msg=' || true
+          docker logs upchat-broker 2>&1 | tail -n 50 || true
           tail -n 100 tool/meshcore_lab/build/run/*.log || true
