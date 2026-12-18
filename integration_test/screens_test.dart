@@ -11,6 +11,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:upchat/app/mesh_controller.dart';
 import 'package:upchat/app/settings_schema.dart';
+import 'package:upchat/app/storage.dart';
 import 'package:upchat/app/theme_mode.dart';
 import 'package:upchat/app/update_service.dart';
 import 'package:upchat/mesh/mesh_client.dart';
@@ -64,7 +65,7 @@ void main() {
   setUpAll(() async {
     if (skip != null) return;
     await loadFonts();
-    appVersion = '2.1.0';
+    appVersion = '2.4.0';
   });
 
   Future<void> shoot(WidgetTester tester, String name, Widget screen, {ThemeMode mode = ThemeMode.light, bool oled = false}) async {
@@ -98,7 +99,10 @@ void main() {
       // Done first: probing a radio drops the client already connected to it.
       found = await NetworkRadioFinder().search(mdnsWindow: Duration.zero).toList();
       await Future<void>.delayed(const Duration(seconds: 2));
-      app = MeshController();
+      // Real encrypted storage, as in the app: saved radios, histories.
+      final dir = await Directory.systemTemp.createTemp('upchat_screens');
+      await LocalStore.instance.initForTest(dir.path);
+      app = MeshController(store: LocalStore.instance);
       bob = MeshClient();
       await app.connectNetwork(a!).timeout(const Duration(seconds: 60));
       await bob.connect(() => TcpRadioLink.parse(b!)).timeout(const Duration(seconds: 60));
@@ -152,6 +156,20 @@ void main() {
     await shoot(tester, '04-discussion-sombre', ChatScreen(conversation: ConversationKey.channel(0)), mode: ThemeMode.dark);
     await shoot(tester, '05-discussion-oled', ChatScreen(conversation: ConversationKey.channel(0)), mode: ThemeMode.dark, oled: true);
 
+    // A second radio used before (Bob's), so "Mes radios" lists two.
+    final addrB = TcpRadioLink.parse(b!).address;
+    await tester.runAsync(() => LocalStore.instance.setSetting('radios', [
+          for (final r in app.savedRadios) r.toJson(),
+          SavedRadio(
+            kind: RadioKind.network,
+            address: addrB,
+            label: 'Wi‑Fi · $addrB',
+            name: bob.myNode?.user?.longName,
+            nodeNum: bob.myNodeNum,
+            lastUsed: DateTime.now().subtract(const Duration(days: 1)),
+          ).toJson(),
+        ]));
+
     // Nodes and radio tabs.
     await shoot(tester, '06-noeuds-clair', const HomeShell());
     await tester.tap(find.byKey(const Key('tab-nodes')));
@@ -165,6 +183,16 @@ void main() {
     await tester.tap(find.byKey(const Key('tab-radio')));
     await _settle(tester);
     await _save(tester, null, '$out/08-radio-sombre.png');
+
+    // Switching radios asks first while one is connected.
+    await shoot(tester, '26-changer-de-radio', const HomeShell());
+    await tester.tap(find.byKey(const Key('tab-radio')));
+    await _settle(tester);
+    await tester.ensureVisible(find.byKey(Key('saved-radio-network|$addrB')));
+    await _settle(tester);
+    await tester.tap(find.byKey(Key('saved-radio-network|$addrB')));
+    await _settle(tester);
+    await _save(tester, null, '$out/26-changer-de-radio.png');
 
     await shoot(tester, '09-noeud-detail', NodeDetailScreen(nodeNum: bob.myNodeNum));
 

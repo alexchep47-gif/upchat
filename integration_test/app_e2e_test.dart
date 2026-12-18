@@ -232,12 +232,23 @@ void main() {
       throw TimeoutException('$what — état : ${await background()}');
     }
 
+    // Real Android screenshots for people to look at: the script takes them
+    // (the screen, or the notification shade pulled down) when asked.
+    Future<void> androidShot(String name, {bool shade = false}) async {
+      debugPrint('UPCHAT_SHOT ${shade ? 'shade' : 'screen'} $name');
+      final end = DateTime.now().add(const Duration(seconds: 6));
+      while (DateTime.now().isBefore(end)) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
     await waitBackground(
       (s) => s['serviceRunning'] == true &&
           shown(s).any((n) => n['channel'] == 'radio_link' && n['foreground'] == true &&
               '${n['title']}'.startsWith('Connectée à')),
       'notification « Connectée à … » du service',
     );
+    await androidShot('android-1-notification-connectee', shade: true);
 
     final mesh = BackgroundKeeper.instance!.mesh;
     await platform.invokeMethod<void>('testCloseWindow');
@@ -265,6 +276,7 @@ void main() {
       (s) => shown(s).any((n) => n['channel'] == 'radio_link' && '${n['text']}'.contains('non lu')),
       'compte des non-lus dans la notification du service',
     );
+    await androidShot('android-2-message-app-fermee', shade: true);
 
     // Back to the app (the script reopens the window when asked).
     final openBy = DateTime.now().add(const Duration(seconds: 60));
@@ -281,6 +293,14 @@ void main() {
     expect(mesh.appInForeground, isTrue, reason: 'fenêtre rouverte');
     await settle(tester);
     expect(mesh.state, RadioConnectionState.ready, reason: 'toujours connectée, sans reconnexion');
+    await androidShot('android-3-app-rouverte');
+
+    // The background section of the radio tab.
+    await tester.tap(find.byKey(const Key('tab-radio')));
+    await settle(tester);
+    await tester.ensureVisible(find.byKey(const Key('background-toggle')));
+    await settle(tester);
+    await androidShot('android-4-arriere-plan');
 
     // 10. Disconnecting removes the service and its notification.
     await tester.tap(find.byKey(const Key('tab-radio')));

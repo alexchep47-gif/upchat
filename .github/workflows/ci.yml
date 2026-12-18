@@ -138,6 +138,21 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: ./tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_B=10.0.2.2:4404
+      - name: Captures Android
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: captures-android
+          path: build/android-shots/*.png
+          if-no-files-found: ignore
+      - name: Captures Android (texte, pour les récupérer sans navigateur)
+        if: always()
+        run: |
+          for f in build/android-shots/*.png; do
+            [ -f "$f" ] || continue
+            n=$(basename "$f" .png)
+            base64 -w 3000 "$f" | sed "s/^/SHOTB64 $n /"
+          done
       - name: Journaux des radios
         if: always()
         run: |
