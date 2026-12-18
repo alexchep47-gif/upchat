@@ -53,7 +53,19 @@ void main() {
         await settle(tester);
       }
     }
-    throw TimeoutException('Menu de la bulle introuvable');
+    // Say what is on screen, to tell a closed sheet from a sheet without
+    // that action.
+    final texts = find
+        .byType(Text)
+        .evaluate()
+        .map((e) => (e.widget as Text).data)
+        .whereType<String>()
+        .where((t) => t.trim().isNotEmpty)
+        .take(60)
+        .join(' | ');
+    final sheet = find.byType(BottomSheet).evaluate().length;
+    throw TimeoutException('Menu de la bulle introuvable (feuilles: $sheet, détails: '
+        '${find.byKey(const Key('action-details')).evaluate().length}, bulle: ${bubble.evaluate().length}) — $texts');
   }
 
   testWidgets('connect over Wi-Fi, exchange messages with another radio', (tester) async {
