@@ -220,15 +220,18 @@ class TcpStream : public Stream {
   int _len = 0, _pos = 0;
   void drop() { if (_client >= 0) { ::close(_client); _client = -1; _len = _pos = 0; fprintf(stderr, "[lab] app disconnected\n"); } }
   void fill() {
-    if (_client < 0) {
-      int c = accept(_listen, nullptr, nullptr);
-      if (c < 0) return;
+    // Like the firmware's SerialWifiInterface: a new app connection
+    // replaces the current one.
+    int c = accept(_listen, nullptr, nullptr);
+    if (c >= 0) {
+      if (_client >= 0) drop();
       int one = 1;
       setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
       fcntl(c, F_SETFL, O_NONBLOCK);
       _client = c;
       fprintf(stderr, "[lab] app connected\n");
     }
+    if (_client < 0) return;
     if (_pos < _len) return;
     ssize_t n = recv(_client, _buf, sizeof(_buf), 0);
     if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) { drop(); return; }
@@ -243,7 +246,7 @@ public:
     a.sin_family = AF_INET;
     a.sin_port = htons(port);
     a.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(_listen, (sockaddr*)&a, sizeof(a)) != 0 || listen(_listen, 1) != 0) return false;
+    if (bind(_listen, (sockaddr*)&a, sizeof(a)) != 0 || listen(_listen, 4) != 0) return false;
     fcntl(_listen, F_SETFL, O_NONBLOCK);
     return true;
   }

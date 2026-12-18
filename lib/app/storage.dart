@@ -22,6 +22,9 @@ class LocalStore {
   Box<dynamic>? _waypoints;
   int _radioNum = 0;
 
+  /// True once the storage is open.
+  bool get isOpen => _settings != null;
+
   Future<void> init() async {
     await Hive.initFlutter('upchat');
     const secure = FlutterSecureStorage();

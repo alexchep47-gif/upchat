@@ -46,7 +46,11 @@ class MainActivity : FlutterActivity() {
                     "sdkInt" -> result.success(Build.VERSION.SDK_INT)
                     "discoverRadios" -> {
                         val timeout = (call.argument<Int>("timeoutMs") ?: 4000).coerceIn(1000, 15000)
-                        discoverRadios(timeout.toLong()) { list -> result.success(list) }
+                        val service = when (call.argument<String>("service")) {
+                            "_meshcore._tcp" -> "_meshcore._tcp"
+                            else -> "_meshtastic._tcp"
+                        }
+                        discoverRadios(service, timeout.toLong()) { list -> result.success(list) }
                     }
                     "appInfo" -> result.success(appInfo())
                     "updateDirectory" -> result.success(updateDirectory().path)
@@ -139,11 +143,11 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Radios on Wi-Fi announce "_meshtastic._tcp" over mDNS. Browse for
+     * Radios on Wi-Fi announce "_meshtastic._tcp" (or "_meshcore._tcp") over mDNS. Browse for
      * [timeoutMs], resolve each service one after the other (the system
      * resolves one at a time), and answer with host, port and name.
      */
-    private fun discoverRadios(timeoutMs: Long, done: (List<Map<String, Any>>) -> Unit) {
+    private fun discoverRadios(service: String, timeoutMs: Long, done: (List<Map<String, Any>>) -> Unit) {
         val nsd = getSystemService(Context.NSD_SERVICE) as? NsdManager
         if (nsd == null) {
             done(emptyList()); return
@@ -161,7 +165,7 @@ class MainActivity : FlutterActivity() {
             override fun onServiceLost(info: NsdServiceInfo) {}
         }
         try {
-            nsd.discoverServices("_meshtastic._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
+            nsd.discoverServices(service, NsdManager.PROTOCOL_DNS_SD, listener)
         } catch (e: Exception) {
             done(emptyList()); return
         }

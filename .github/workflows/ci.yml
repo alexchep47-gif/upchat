@@ -94,6 +94,30 @@ jobs:
         run: |
           docker logs upchat-node-a 2>&1 | tail -n 200 | grep -v 'msg=' || true
           docker logs upchat-node-b 2>&1 | tail -n 200 | grep -v 'msg=' || true
+          tail -n 100 tool/meshcore_lab/build/run/*.log || true
+
+  meshcore-live:
+    name: Tests réels contre 2 radios MeshCore (firmware officiel)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Compiler et démarrer deux radios MeshCore (companion v1.19.0, source officielle)
+        run: MESHCORE_LAB_FRESH=1 ./tool/meshcore_lab.sh
+      - name: Tests de bout en bout (aucun mock)
+        env:
+          MESHCORE_NODE_A: 127.0.0.1:5000
+          MESHCORE_NODE_B: 127.0.0.1:5001
+        run: flutter test --tags live test/live/meshcore_live_test.dart --reporter expanded
+      - name: Journaux des radios
+        if: always()
+        run: tail -n 200 tool/meshcore_lab/build/run/*.log || true
 
   android-e2e:
     name: App Android sur émulateur ↔ radios réelles
@@ -127,6 +151,8 @@ jobs:
       - run: pipx install meshtastic
       - name: Démarrer deux nœuds radio maillés
         run: ./tool/mesh_lab.sh
+      - name: Démarrer deux radios MeshCore
+        run: MESHCORE_LAB_FRESH=1 ./tool/meshcore_lab.sh
       - name: Pré-compiler l'APK de test
         run: flutter build apk --debug
       - name: Lancer l'app sur l'émulateur Android 11
@@ -137,7 +163,9 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: ./tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_B=10.0.2.2:4404
+          script: |
+            ./tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_B=10.0.2.2:4404
+            E2E_TEST=integration_test/meshcore_e2e_test.dart ./tool/e2e_android.sh emulator-5554 --dart-define=MESHCORE_NODE_A=10.0.2.2:5000 --dart-define=MESHCORE_NODE_B=10.0.2.2:5001
       - name: Captures Android
         if: always()
         uses: actions/upload-artifact@v4
@@ -158,3 +186,4 @@ jobs:
         run: |
           docker logs upchat-node-a 2>&1 | tail -n 200 | grep -v 'msg=' || true
           docker logs upchat-node-b 2>&1 | tail -n 200 | grep -v 'msg=' || true
+          tail -n 100 tool/meshcore_lab/build/run/*.log || true

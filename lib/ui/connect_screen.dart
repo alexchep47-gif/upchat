@@ -7,9 +7,12 @@ import 'package:provider/provider.dart';
 
 import '../app/mesh_controller.dart';
 import '../mesh/transport/tcp_link.dart';
+import '../meshcore/links.dart';
+import '../meshcore/meshcore_controller.dart';
 import '../platform/ble_link.dart';
 import '../platform/network_discovery.dart';
 import '../platform/permissions.dart';
+import '../platform/radio_family.dart';
 import 'design/glass.dart';
 import 'design/widgets.dart';
 import 'theme.dart';
@@ -218,6 +221,7 @@ class _BluetoothTabState extends State<_BluetoothTab> {
 
   Future<void> _connect(BleRadioCandidate c) async {
     final mesh = context.read<MeshController>();
+    final mc = MeshCoreController.instance;
     await _scan?.cancel();
     setState(() {
       _scanning = false;
@@ -225,10 +229,15 @@ class _BluetoothTabState extends State<_BluetoothTab> {
       _error = null;
     });
     try {
-      await mesh.connectBluetooth(c.device.remoteId.str, c.name);
+      if (c.family == RadioFamily.meshcore && mc != null) {
+        await mc.connectBluetooth(c.device.remoteId.str, c.name);
+      } else {
+        await mesh.connectBluetooth(c.device.remoteId.str, c.name);
+      }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() => _error = mesh.error ?? '$e');
+      final why = c.family == RadioFamily.meshcore ? mc?.error : mesh.error;
+      if (mounted) setState(() => _error = why ?? '$e');
     }
     if (mounted) setState(() => _connecting = null);
   }
@@ -308,6 +317,7 @@ class _BluetoothTabState extends State<_BluetoothTab> {
   Widget _bleRow(BleRadioCandidate c) {
     final id = c.device.remoteId.str;
     final parts = <String>[
+      if (c.match != BleMatch.other) c.family.label,
       if (c.paired) 'Déjà appairée',
       if (c.rssi != null) _signal(c.rssi!),
       if (c.match == BleMatch.likely && !c.paired) 'Radio probable',
@@ -356,6 +366,7 @@ class _NetworkTabState extends State<_NetworkTab> {
   bool _searched = false;
   String? _busy;
   String? _error;
+  bool _meshCore = false;
 
   @override
   void initState() {
@@ -375,6 +386,12 @@ class _NetworkTabState extends State<_NetworkTab> {
     if (!mounted || _searching) return;
     _search?.cancel();
     _finder = ConnectScreen.finderFactory();
+    final mc = MeshCoreController.instance;
+    final last = mc?.last;
+    if (mc != null && mc.connected && last?['kind'] == 'tcp') {
+      final link = MeshCoreTcpLink.parse(last!['address'] as String);
+      _finder!.inUse = {'${link.host}:${link.port}'};
+    }
     setState(() {
       _searching = true;
       _found.clear();
@@ -395,12 +412,17 @@ class _NetworkTabState extends State<_NetworkTab> {
     );
   }
 
-  Future<void> _connect(String value) async {
+  Future<void> _connect(String value, {RadioFamily? family}) async {
     final mesh = context.read<MeshController>();
+    final mc = MeshCoreController.instance;
+    final meshcore = (family ?? (_meshCore ? RadioFamily.meshcore : RadioFamily.meshtastic)) == RadioFamily.meshcore;
     try {
-      TcpRadioLink.parse(value);
+      meshcore ? MeshCoreTcpLink.parse(value) : TcpRadioLink.parse(value);
+      if (value.isEmpty) throw const FormatException('vide');
     } catch (e) {
-      setState(() => _error = 'Adresse invalide. Exemple : 192.168.1.42 ou meshradio.local:4403');
+      setState(() => _error = meshcore
+          ? 'Adresse invalide. Exemple : 192.168.1.42 ou 192.168.1.42:5000'
+          : 'Adresse invalide. Exemple : 192.168.1.42 ou meshradio.local:4403');
       return;
     }
     _finder?.stop();
@@ -411,10 +433,14 @@ class _NetworkTabState extends State<_NetworkTab> {
       _error = null;
     });
     try {
-      await mesh.connectNetwork(value);
+      if (meshcore && mc != null) {
+        await mc.connectNetwork(value);
+      } else {
+        await mesh.connectNetwork(value);
+      }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() => _error = mesh.error ?? '$e');
+      if (mounted) setState(() => _error = (meshcore ? mc?.error : mesh.error) ?? '$e');
     }
     if (mounted) setState(() => _busy = null);
   }
@@ -438,15 +464,16 @@ class _NetworkTabState extends State<_NetworkTab> {
             children: [
               for (final r in _found)
                 InsetRow(
-                  key: Key('wifi-radio-${r.address}'),
-                  icon: Icons.router_rounded,
+                  key: Key(r.family == RadioFamily.meshcore ? 'wifi-meshcore-${r.address}' : 'wifi-radio-${r.address}'),
+                  icon: r.family == RadioFamily.meshcore ? Icons.cell_tower_rounded : Icons.router_rounded,
+                  iconColor: r.family == RadioFamily.meshcore ? const Color(0xFF0E9F8E) : null,
                   title: r.name ?? r.host,
-                  subtitle: r.name != null ? r.address : 'Port ${r.port}',
+                  subtitle: '${r.family.label} · ${r.name != null ? r.address : 'port ${r.port}'}',
                   trailing: _busy == r.address
                       ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
                       : null,
                   chevron: _busy != r.address,
-                  onTap: _busy == null ? () => _connect(r.address) : null,
+                  onTap: _busy == null ? () => _connect(r.address, family: r.family) : null,
                 ),
             ],
           ),
@@ -474,8 +501,24 @@ class _NetworkTabState extends State<_NetworkTab> {
           ),
         InsetGroup(
           header: 'Saisir l’adresse',
-          footer: 'Adresse IP visible sur l’écran de la radio ou dans ta box. Port par défaut : 4403.',
+          footer: _meshCore
+              ? 'Adresse IP de la radio MeshCore (micrologiciel « companion » Wi‑Fi). Port par défaut : 5000.'
+              : 'Adresse IP visible sur l’écran de la radio ou dans ta box. Port par défaut : 4403.',
           children: [
+            InsetRow(
+              key: const Key('tcp-meshcore'),
+              icon: Icons.cell_tower_rounded,
+              iconColor: const Color(0xFF0E9F8E),
+              title: 'Radio MeshCore',
+              trailing: Switch.adaptive(
+                key: const Key('tcp-meshcore-switch'),
+                value: _meshCore,
+                onChanged: (v) => setState(() {
+                  _meshCore = v;
+                  _error = null;
+                }),
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
               child: Row(

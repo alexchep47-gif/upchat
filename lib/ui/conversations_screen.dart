@@ -5,9 +5,11 @@ import 'package:provider/provider.dart';
 import '../app/mesh_controller.dart';
 import '../mesh/models.dart';
 import '../mesh/state/message_status.dart';
+import '../meshcore/meshcore_controller.dart';
 import '../phone_mesh/phone_mesh.dart';
 import '../phone_mesh/phone_mesh_controller.dart';
 import 'chat_screen.dart';
+import 'meshcore_screens.dart';
 import 'phone_chat_screen.dart';
 import 'design/widgets.dart';
 import 'format.dart';
@@ -48,7 +50,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
               },
             ),
           ),
-        if (all.isEmpty)
+        if (q.isEmpty && MeshCoreController.instance != null)
+          SliverToBoxAdapter(child: MeshCoreConversationTiles(controller: MeshCoreController.instance!)),
+        if (all.isEmpty && !(MeshCoreController.instance?.hasHistory ?? false))
           SliverToBoxAdapter(
             child: EmptyState(
               icon: Icons.cell_tower_rounded,
@@ -58,7 +62,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                   : 'Relie une radio LoRa dans l’onglet Radio : tes messages voyagent de radio en radio, sur plusieurs kilomètres, sans Internet.',
             ),
           )
-        else if (list.isEmpty)
+        else if (list.isEmpty && q.isNotEmpty)
           const SliverToBoxAdapter(
             child: EmptyState(icon: Icons.search_rounded, title: 'Aucun résultat', message: 'Essaie un autre mot.'),
           )

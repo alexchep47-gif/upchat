@@ -9,7 +9,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:upchat/mesh/state/message_status.dart';
 import 'package:upchat/meshcore/links.dart';
 import 'package:upchat/meshcore/meshcore_client.dart';
+import 'package:upchat/meshcore/meshcore_controller.dart';
 import 'package:upchat/meshcore/protocol.dart';
+import 'package:upchat/platform/network_discovery.dart';
+import 'package:upchat/platform/radio_family.dart';
 
 /// End-to-end tests against two MeshCore companion radios running the
 /// official MeshCore firmware (tool/meshcore_lab.sh). The firmware does the
@@ -134,5 +137,66 @@ void main() {
     final received = waitFor(bob.messages, (m) => m.text == text);
     await bob.connect(MeshCoreTcpLink.parse(b!));
     expect((await received).conversation, 'ch:0');
+  }, skip: skip, timeout: liveTimeout);
+
+  test('a hashtag channel joined by name on both radios carries messages', () async {
+    // Controllers on top of the same clients (not disposed: they would close them).
+    final ca = MeshCoreController(client: alice);
+    final cb = MeshCoreController(client: bob);
+    final name = '#upchat-$tag';
+    final chA = await ca.addChannel(name);
+    final chB = await cb.addChannel(name);
+    try {
+      expect(chA.secret, MeshCoreController.hashtagSecret(name));
+      expect(chB.secret, chA.secret);
+      final convB = McMessage.channelKey(chB.index);
+      expect(cb.conversations.map((c) => c.key), contains(convB));
+      expect(cb.titleOf(convB), name);
+      final text = 'hashtag $tag';
+      final received = waitFor(bob.messages, (m) => m.text == text);
+      final sent = await ca.send(McMessage.channelKey(chA.index), text);
+      expect(sent.status, MessageStatus.sent);
+      final m = await received;
+      expect(m.conversation, convB);
+      await Future<void>.delayed(Duration.zero);
+      expect(cb.unread[convB], 1);
+      expect(cb.thread(convB).single.text, text);
+      expect(ca.thread(McMessage.channelKey(chA.index)).single.outgoing, isTrue);
+      cb.markRead(convB);
+      expect(cb.totalUnread, 0);
+      // It is a channel of its own, not the public one.
+      expect(alice.channel(chA.index)!.isPublic, isFalse);
+    } finally {
+      await ca.removeChannel(chA);
+      await cb.removeChannel(chB);
+    }
+    expect(alice.channel(chA.index), isNull);
+  }, skip: skip, timeout: liveTimeout);
+
+  test('a direct message through the controller lands in the contact conversation', () async {
+    final ca = MeshCoreController(client: alice);
+    final cb = MeshCoreController(client: bob);
+    final convA = McMessage.directKey(mcHex(bob.self!.publicKey));
+    final convB = McMessage.directKey(mcHex(alice.self!.publicKey));
+    expect(ca.titleOf(convA), 'Bravo $tag');
+    final text = 'contrôleur $tag';
+    final received = waitFor(bob.messages, (m) => m.text == text);
+    final sent = await ca.send(convA, text);
+    await received;
+    await waitFor(alice.statusUpdates, (m) => identical(m, sent) && m.status == MessageStatus.delivered);
+    expect(cb.conversations.firstWhere((c) => c.key == convB).title, 'Alpha $tag');
+    expect(() => ca.send('dm:000000000000', 'x'), throwsA(isA<McCommandException>()));
+  }, skip: skip, timeout: liveTimeout);
+
+  test('Wi-Fi search recognises a real MeshCore companion', () async {
+    final host = MeshCoreTcpLink.parse(b!);
+    // Bob's app is connected: the probe takes the radio over, as on the
+    // real firmware, so the app reconnects afterwards.
+    final finder = NetworkRadioFinder(answerTimeout: const Duration(seconds: 3));
+    expect(await finder.probeMeshCore(host.host, host.port), isTrue);
+    expect(await finder.probe(host.host, host.port), isFalse, reason: 'not a Meshtastic radio');
+    await bob.connect(MeshCoreTcpLink.parse(b));
+    expect(bob.isReady, isTrue);
+    expect(RadioFamily.meshcore.label, 'MeshCore');
   }, skip: skip, timeout: liveTimeout);
 }

@@ -13,6 +13,7 @@ import 'channels_screen.dart';
 import 'connect_screen.dart';
 import 'design/widgets.dart';
 import 'format.dart';
+import 'meshcore_screens.dart';
 import 'radio_settings_screen.dart';
 import 'saved_radios.dart';
 import 'theme.dart';
@@ -32,6 +33,7 @@ class RadioScreen extends StatelessWidget {
         SliverList.list(children: [
           const _ConnectionCard(),
           const SavedRadiosGroup(),
+          const MeshCoreRadioGroup(),
           if (ready && me != null) ...[
             InsetGroup(
               header: 'Ma radio',
@@ -119,8 +121,9 @@ class RadioScreen extends StatelessWidget {
                   applicationIcon: Image.asset('assets/upchat_mark.png', width: 48, height: 48),
                   children: const [
                     Text(
-                      'Messagerie sans Internet ni réseau mobile, via une radio LoRa compatible avec le protocole '
-                      'maillé ouvert Meshtastic. UpChat est une application indépendante, non affiliée à ce projet.\n\n'
+                      'Messagerie sans Internet ni réseau mobile, via une radio LoRa compatible avec les protocoles '
+                      'maillés ouverts Meshtastic et MeshCore. UpChat est une application indépendante, non affiliée '
+                      'à ces projets.\n\n'
                       'Bluetooth : bibliothèque flutter_blue_plus, utilisée ici sous sa licence non commerciale.\n'
                       'Cartes : © contributeurs OpenStreetMap.',
                     ),

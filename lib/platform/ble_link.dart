@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../mesh/transport/radio_link.dart';
+import 'radio_family.dart';
 
 /// GATT layout of the radio client API over Bluetooth LE.
 class MeshBleUuids {
@@ -176,10 +177,23 @@ enum BleMatch {
 /// name is checked too.
 BleMatch classifyBleDevice({required String name, required List<String> serviceUuids, bool paired = false}) {
   final svc = MeshBleUuids.service.str128.toLowerCase();
-  if (serviceUuids.any((u) => u.toLowerCase() == svc)) return BleMatch.radio;
+  final uuids = [for (final u in serviceUuids) u.toLowerCase()];
+  if (uuids.contains(svc)) return BleMatch.radio;
+  if (meshCoreBleName.hasMatch(name.trim())) return BleMatch.radio;
+  // Nordic UART: MeshCore radios, but other devices use it too.
+  if (uuids.contains(meshCoreBleService)) return BleMatch.likely;
   if (_radioName.hasMatch(name.trim())) return BleMatch.likely;
   if (paired && _radioWords.hasMatch(name)) return BleMatch.likely;
   return BleMatch.other;
+}
+
+/// Which firmware a Bluetooth radio runs: MeshCore radios call themselves
+/// "MeshCore-…" and offer the Nordic UART service; the rest is Meshtastic.
+RadioFamily bleFamily({required String name, required List<String> serviceUuids}) {
+  final uuids = [for (final u in serviceUuids) u.toLowerCase()];
+  if (uuids.contains(MeshBleUuids.service.str128.toLowerCase())) return RadioFamily.meshtastic;
+  if (meshCoreBleName.hasMatch(name.trim()) || uuids.contains(meshCoreBleService)) return RadioFamily.meshcore;
+  return RadioFamily.meshtastic;
 }
 
 /// Default radio Bluetooth name: owner short name, underscore, last four
@@ -192,9 +206,11 @@ final _radioWords = RegExp(
 
 /// One device found during a Bluetooth scan.
 class BleRadioCandidate {
-  BleRadioCandidate(this.device, this.name, this.rssi, {this.match = BleMatch.radio, this.paired = false});
+  BleRadioCandidate(this.device, this.name, this.rssi,
+      {this.match = BleMatch.radio, this.paired = false, this.family = RadioFamily.meshtastic});
   final BluetoothDevice device;
   final String name;
+  final RadioFamily family;
 
   /// Signal strength in dBm, or null for a paired device not heard yet.
   final int? rssi;
@@ -229,7 +245,8 @@ class BleScanner {
       }
       try {
         final paired = <BluetoothDevice>[
-          ...await FlutterBluePlus.systemDevices([MeshBleUuids.service]).catchError((_) => <BluetoothDevice>[]),
+          ...await FlutterBluePlus.systemDevices([MeshBleUuids.service, Guid(meshCoreBleService)])
+              .catchError((_) => <BluetoothDevice>[]),
           if (!kIsWeb && Platform.isAndroid)
             ...await FlutterBluePlus.bondedDevices.catchError((_) => <BluetoothDevice>[]),
         ];
@@ -238,7 +255,8 @@ class BleScanner {
           if (name.isEmpty) continue;
           final match = classifyBleDevice(name: name, serviceUuids: const [], paired: true);
           if (match == BleMatch.other) continue;
-          known[d.remoteId.str] = BleRadioCandidate(d, name, null, match: match, paired: true);
+          known[d.remoteId.str] = BleRadioCandidate(d, name, null,
+              match: match, paired: true, family: bleFamily(name: name, serviceUuids: const []));
         }
         if (known.isNotEmpty) emit();
       } catch (_) {
@@ -254,7 +272,8 @@ class BleScanner {
           final id = r.device.remoteId.str;
           final wasPaired = known[id]?.paired ?? false;
           final best = wasPaired && match == BleMatch.other ? BleMatch.likely : match;
-          known[id] = BleRadioCandidate(r.device, name, r.rssi, match: best, paired: wasPaired);
+          known[id] = BleRadioCandidate(r.device, name, r.rssi,
+              match: best, paired: wasPaired, family: bleFamily(name: name, serviceUuids: uuids));
         }
         emit();
       });
@@ -284,14 +303,15 @@ class BleScanner {
     final sub = FlutterBluePlus.onScanResults.listen((results) {
       for (final r in results) {
         final name = r.device.platformName.isNotEmpty ? r.device.platformName : 'Radio';
-        known[r.device.remoteId.str] = BleRadioCandidate(r.device, name, null, match: BleMatch.radio);
+        known[r.device.remoteId.str] = BleRadioCandidate(r.device, name, null,
+            match: BleMatch.radio, family: bleFamily(name: name, serviceUuids: const []));
       }
       emit();
     });
     try {
       await FlutterBluePlus.startScan(
-        withServices: [MeshBleUuids.service],
-        webOptionalServices: [MeshBleUuids.service],
+        withServices: [MeshBleUuids.service, Guid(meshCoreBleService)],
+        webOptionalServices: [MeshBleUuids.service, Guid(meshCoreBleService)],
       );
     } catch (e) {
       // Closing the browser's chooser is a normal answer, not an error.
@@ -314,7 +334,7 @@ class BleScanner {
 String bleConnectError(String? description, Object? code) {
   final raw = '${description ?? ''} ${code ?? ''}'.toUpperCase();
   if (raw.contains('ANDROID_SPECIFIC_ERROR') || raw.contains('133')) {
-    return 'L’appareil a refusé la connexion. Seules les radios Meshtastic se connectent ici : '
+    return 'L’appareil a refusé la connexion. Seules les radios Meshtastic et MeshCore se connectent ici : '
         'un téléphone, une montre ou des écouteurs ne peuvent pas. Si c’est bien une radio, '
         'vérifie qu’aucun autre téléphone n’y est connecté, puis éteins-la et rallume-la.';
   }

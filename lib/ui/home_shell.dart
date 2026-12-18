@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app/mesh_controller.dart';
+import '../meshcore/meshcore_controller.dart';
 import '../mesh/proto/messages.dart';
 import '../mesh/state/connection_machine.dart';
 import 'conversations_screen.dart';
@@ -26,6 +27,14 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final mesh = context.watch<MeshController>();
+    final mc = MeshCoreController.instance;
+    if (mc != null) {
+      return ListenableBuilder(listenable: mc, builder: (context, _) => _shell(context, mesh, mc));
+    }
+    return _shell(context, mesh, null);
+  }
+
+  Widget _shell(BuildContext context, MeshController mesh, MeshCoreController? mc) {
     final mq = MediaQuery.of(context);
     final bottomInset = mq.padding.bottom;
     // Pages scroll under the floating bar: give them room at the bottom.
@@ -49,7 +58,7 @@ class _HomeShellState extends State<HomeShell> {
                 ConnectionBanner(onOpenRadio: () => setState(() => _tab = 3)),
                 _TabBar(
                   index: _tab,
-                  unread: mesh.totalUnread,
+                  unread: mesh.totalUnread + (mc?.totalUnread ?? 0),
                   onSelect: (i) => setState(() => _tab = i),
                   height: _barHeight,
                 ),
@@ -62,6 +71,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   static bool _bannerVisible(MeshController mesh) {
+    if (meshCoreOnly(mesh)) return false;
     if (mesh.state != RadioConnectionState.ready) return true;
     final lora = mesh.client.configs[ConfigSection.lora]?.lora;
     return lora != null && lora.region == 0;
@@ -188,6 +198,11 @@ class _TabButton extends StatelessWidget {
 
 /// Radio link state as a small capsule above the tab bar, always visible
 /// while something needs attention, never blocking.
+/// Only a MeshCore radio is connected: no banner about the other radio.
+bool meshCoreOnly(MeshController mesh) =>
+    (MeshCoreController.instance?.connected ?? false) &&
+    (mesh.state == RadioConnectionState.disconnected || mesh.state == RadioConnectionState.disconnecting);
+
 class ConnectionBanner extends StatelessWidget {
   const ConnectionBanner({super.key, required this.onOpenRadio});
   final VoidCallback onOpenRadio;
@@ -195,6 +210,7 @@ class ConnectionBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mesh = context.watch<MeshController>();
+    if (meshCoreOnly(mesh)) return const SizedBox.shrink();
     final s = mesh.state;
     final lora = mesh.client.configs[ConfigSection.lora]?.lora;
     late final Color color;

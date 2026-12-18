@@ -11,6 +11,8 @@ import 'app/notifications.dart';
 import 'app/storage.dart';
 import 'app/theme_mode.dart';
 import 'app/update_service.dart';
+import 'meshcore/links.dart';
+import 'meshcore/meshcore_controller.dart';
 import 'phone_mesh/phone_mesh_controller.dart';
 import 'platform/background.dart';
 import 'platform/ble_link.dart';
@@ -20,7 +22,8 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await LocalStore.instance.init();
+  // Already open when a desktop test opened it with initForTest.
+  if (!LocalStore.instance.isOpen) await LocalStore.instance.init();
   await loadAppVersion();
   await _setUpMapCache();
   final notifier = MessageNotifier();
@@ -37,6 +40,11 @@ Future<void> main() async {
       : null;
   PhoneMeshController.instance = phones;
   if (phones != null) BackgroundKeeper.instance!.attachPhones(phones);
+  final meshcore = MeshCoreController.instance = MeshCoreController(
+    store: LocalStore.instance,
+    notifier: notifier,
+    bleLink: (address, name) => MeshCoreBleLink(BleScanner.deviceFromAddress(address), name: name),
+  );
   runApp(UpChatApp(controller: controller));
   if (phones != null) {
     unawaited(phones.load());
@@ -44,6 +52,11 @@ Future<void> main() async {
   }
   // Reconnect to the last radio only if Android already allowed it: no
   // permission prompt at launch.
+  // Same for a MeshCore radio.
+  final mcKind = meshcore.last?['kind'];
+  if (mcKind == 'tcp' || (mcKind == 'ble' && await Permissions.bluetoothAlreadyGranted())) {
+    unawaited(meshcore.reconnectLast());
+  }
   final kind = LocalStore.instance.setting<String>('radio_kind');
   if (kind == RadioKind.network.name ||
       (kind == RadioKind.bluetooth.name && await Permissions.bluetoothAlreadyGranted())) {
@@ -95,6 +108,7 @@ class _UpChatAppState extends State<UpChatApp> with WidgetsBindingObserver {
     widget.controller.appInForeground = state == AppLifecycleState.resumed;
     final phones = PhoneMeshController.instance;
     phones?.appInForeground = state == AppLifecycleState.resumed;
+    MeshCoreController.instance?.appInForeground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed && phones?.viewingPeer != null) phones!.markPrivateRead(phones.viewingPeer!);
     // Android may refuse the service while the app is in the background.
     if (state == AppLifecycleState.resumed) unawaited(BackgroundKeeper.instance?.sync());

@@ -3,8 +3,10 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upchat/mesh/transport/stream_framing.dart';
+import 'package:upchat/meshcore/protocol.dart';
 import 'package:upchat/platform/ble_link.dart';
 import 'package:upchat/platform/network_discovery.dart';
+import 'package:upchat/platform/radio_family.dart';
 
 void main() {
   group('Bluetooth: which devices are radios', () {
@@ -29,6 +31,15 @@ void main() {
       expect(classifyBleDevice(name: 'JBL Tune 510BT', serviceUuids: const ['0000110b-0000-1000-8000-00805f9b34fb']),
           BleMatch.other);
       expect(classifyBleDevice(name: 'Galaxy Watch', serviceUuids: const [], paired: true), BleMatch.other);
+    });
+
+    test('MeshCore radios: by name, or likely by the Nordic UART service', () {
+      expect(classifyBleDevice(name: 'MeshCore-Awa', serviceUuids: const []), BleMatch.radio);
+      expect(bleFamily(name: 'MeshCore-Awa', serviceUuids: const []), RadioFamily.meshcore);
+      expect(classifyBleDevice(name: 'T1000', serviceUuids: const [meshCoreBleService]), BleMatch.likely);
+      expect(bleFamily(name: 'T1000', serviceUuids: [meshCoreBleService.toUpperCase()]), RadioFamily.meshcore);
+      expect(bleFamily(name: 'Meshtastic_1a2b', serviceUuids: const [svc]), RadioFamily.meshtastic);
+      expect(bleFamily(name: 'ALEX_9F03', serviceUuids: const []), RadioFamily.meshtastic);
     });
   });
 
@@ -113,12 +124,47 @@ void main() {
       server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     });
 
+    test('a MeshCore companion answers a device query with DEVICE_INFO', () async {
+      await serve((s) {
+        s.listen((data) {
+          if (data.length >= 4 && data[0] == 0x3c && data[3] == McCmd.deviceQuery) {
+            s.add([0x3e, 2, 0, McResp.deviceInfo, 14]);
+          }
+        });
+      });
+      expect(await NetworkRadioFinder().probeMeshCore('127.0.0.1', server.port), isTrue);
+    });
+
+    test('a Meshtastic radio is not taken for a MeshCore one, nor the reverse', () async {
+      await serve((s) {
+        s.listen((_) => s.add(StreamFraming.wrap(Uint8List.fromList([0x08, 0x01]))));
+      });
+      final finder = NetworkRadioFinder(answerTimeout: const Duration(milliseconds: 500));
+      expect(await finder.probeMeshCore('127.0.0.1', server.port), isFalse);
+    });
+
+    test('MeshCore radios found by mDNS keep their family and port', () async {
+      await serve((s) {});
+      final finder = NetworkRadioFinder(
+        port: server.port,
+        meshCorePort: 0,
+        mdns: (_) async => const [],
+        meshCoreMdns: (_) async =>
+            const [NetworkRadio(host: '10.0.0.7', port: 5000, name: 'MeshCore-Base', via: 'mdns', family: RadioFamily.meshcore)],
+        localAddresses: () async => const [],
+      );
+      final found = await finder.search(mdnsWindow: Duration.zero).toList();
+      expect(found.single.family, RadioFamily.meshcore);
+      expect(found.single.address, '10.0.0.7');
+    });
+
     test('search merges mDNS names and sweep hits, once each', () async {
       await serve((s) {
         s.listen((_) => s.add(StreamFraming.wrap(Uint8List.fromList([0x08, 0x01]))));
       });
       final finder = NetworkRadioFinder(
         port: server.port,
+        meshCorePort: 0,
         mdns: (_) async => [NetworkRadio(host: '127.0.0.1', port: server.port, name: 'Radio du toit', via: 'mdns')],
         localAddresses: () async => const [],
       );
