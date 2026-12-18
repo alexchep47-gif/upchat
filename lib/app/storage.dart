@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../mesh/models.dart';
+import '../mesh/proto/messages.dart';
 
 /// Local, encrypted persistence. The AES key lives in the Android
 /// Keystore-backed secure storage; message content never leaves the phone
@@ -17,6 +18,7 @@ class LocalStore {
   Box<dynamic>? _settings;
   Box<dynamic>? _messages;
   Box<dynamic>? _nodes;
+  Box<dynamic>? _waypoints;
   int _radioNum = 0;
 
   Future<void> init() async {
@@ -46,9 +48,11 @@ class LocalStore {
     if (_radioNum == myNodeNum && _messages != null) return;
     await _messages?.close();
     await _nodes?.close();
+    await _waypoints?.close();
     final suffix = myNodeNum.toRadixString(16);
     _messages = await Hive.openBox<dynamic>('msgs_$suffix', encryptionCipher: _cipher);
     _nodes = await Hive.openBox<dynamic>('nodes_$suffix', encryptionCipher: _cipher);
+    _waypoints = await Hive.openBox<dynamic>('wps_$suffix', encryptionCipher: _cipher);
     _radioNum = myNodeNum;
   }
 
@@ -101,12 +105,33 @@ class LocalStore {
 
   Future<void> deleteNode(int num) async => _nodes?.delete(num.toString());
 
+  /// Shared map points with who made them (radios do not keep them).
+  List<(Waypoint, int)> loadWaypoints() {
+    final box = _waypoints;
+    if (box == null) return [];
+    final out = <(Waypoint, int)>[];
+    for (final v in box.values) {
+      if (v is! Map) continue;
+      try {
+        out.add((Waypoint.fromJson(v['wp'] as Map), (v['by'] as int?) ?? 0));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  Future<void> saveWaypoint(Waypoint w, int author) async =>
+      _waypoints?.put(w.id.toString(), {'wp': w.toJson(), 'by': author});
+
+  Future<void> deleteWaypoint(int id) async => _waypoints?.delete(id.toString());
+
   /// Erases every message and node of every radio (Réglages → Effacer).
   Future<void> wipeAll() async {
     await _messages?.close();
     await _nodes?.close();
+    await _waypoints?.close();
     _messages = null;
     _nodes = null;
+    _waypoints = null;
     _radioNum = 0;
     await _settings?.clear();
     await Hive.deleteFromDisk();

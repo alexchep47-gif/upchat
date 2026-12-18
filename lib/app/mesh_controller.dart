@@ -34,6 +34,7 @@ class MeshController extends ChangeNotifier {
       this.client.messages.listen(_onMessage),
       this.client.statusUpdates.listen(_onStatus),
       this.client.changes.listen((_) => _scheduleRefresh()),
+      this.client.waypointUpdates.listen(_onWaypoint),
       this.client.notices.listen((n) {
         lastNotice = n;
         notifyListeners();
@@ -142,7 +143,64 @@ class MeshController extends ChangeNotifier {
       client.nodes.putIfAbsent(n.num, () => n);
     }
     unawaited(st.saveNodes(client.nodes.values));
+    final now = DateTime.now();
+    for (final (w, by) in st.loadWaypoints()) {
+      if (w.isExpired(now)) {
+        unawaited(st.deleteWaypoint(w.id));
+        continue;
+      }
+      client.waypoints.putIfAbsent(w.id, () => w);
+      client.waypointAuthors.putIfAbsent(w.id, () => by);
+    }
   }
+
+  // ======================================================================
+  // Waypoints
+
+  void _onWaypoint(Waypoint w) {
+    final kept = client.waypoints[w.id];
+    if (kept == null) {
+      unawaited(store?.deleteWaypoint(w.id));
+    } else {
+      unawaited(store?.saveWaypoint(kept, client.waypointAuthors[w.id] ?? 0));
+    }
+    notifyListeners();
+  }
+
+  /// Live (not expired) shared points, newest first.
+  List<Waypoint> waypoints() {
+    final now = DateTime.now();
+    return client.waypoints.values.where((w) => !w.isExpired(now)).toList()..sort((a, b) => b.id.compareTo(a.id));
+  }
+
+  /// Creates or updates a point and shares it on the primary channel.
+  Future<Waypoint> saveWaypoint({
+    int? id,
+    required double latitude,
+    required double longitude,
+    required String name,
+    String description = '',
+    String? emoji,
+    Duration? lifetime,
+    bool locked = false,
+  }) {
+    final w = Waypoint(
+      id: id ?? client.newWaypointId(),
+      latitudeI: (latitude * 1e7).round(),
+      longitudeI: (longitude * 1e7).round(),
+      name: name.trim(),
+      description: description.trim(),
+      icon: (emoji == null || emoji.isEmpty) ? 0 : emoji.runes.first,
+      expire: lifetime == null ? 0 : DateTime.now().add(lifetime).millisecondsSinceEpoch ~/ 1000,
+      lockedTo: locked ? myNum : 0,
+    );
+    return client.sendWaypoint(w);
+  }
+
+  Future<void> deleteWaypoint(int id) => client.deleteWaypoint(id);
+
+  /// True if this phone's radio may change the point.
+  bool canEditWaypoint(Waypoint w) => w.lockedTo == 0 || w.lockedTo == myNum;
 
   // ======================================================================
   // Messages

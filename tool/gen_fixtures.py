@@ -56,6 +56,10 @@ add('admin_get_config_lora', admin_pb2.AdminMessage(get_config_request=admin_pb2
 add('admin_begin_edit', admin_pb2.AdminMessage(begin_edit_settings=True))
 add('admin_commit_edit', admin_pb2.AdminMessage(commit_edit_settings=True))
 add('admin_set_channel', admin_pb2.AdminMessage(set_channel=ch))
+wp = mesh_pb2.Waypoint(id=0x1A2B3C4D, latitude_i=38483000, longitude_i=-115020000, expire=1766000000, locked_to=0x3D82140C,
+                       name='Refuge', description='Point d\'eau à 200 m', icon=0x1F3D5)
+add('waypoint', wp)
+add('waypoint_delete', mesh_pb2.Waypoint(id=0x1A2B3C4D, expire=1))
 add('admin_set_fixed_position', admin_pb2.AdminMessage(set_fixed_position=mesh_pb2.Position(latitude_i=38483000, longitude_i=115020000, time=1765970000)))
 add('admin_set_config_lora', admin_pb2.AdminMessage(set_config=config_pb2.Config(lora=lora)))
 print(json.dumps(fx, indent=1, sort_keys=True))

@@ -36,6 +36,25 @@ void main() {
     }
   }
 
+  /// Long-presses [bubble] until its action sheet shows [action]: on a small
+  /// screen the bubble may first need scrolling into view, and a previous
+  /// sheet may still be closing.
+  Future<void> openActions(WidgetTester tester, Finder bubble, Key action) async {
+    for (var attempt = 0; attempt < 4; attempt++) {
+      await tester.ensureVisible(bubble);
+      await settle(tester);
+      await tester.longPress(bubble, warnIfMissed: false);
+      try {
+        await pumpUntil(tester, find.byKey(action), timeout: const Duration(seconds: 5));
+        await settle(tester);
+        return;
+      } on TimeoutException {
+        await settle(tester);
+      }
+    }
+    throw TimeoutException('Menu de la bulle introuvable');
+  }
+
   testWidgets('connect over Wi-Fi, exchange messages with another radio', (tester) async {
     expect(nodeA, isNotEmpty, reason: 'MESH_NODE_A manquant');
     expect(nodeB, isNotEmpty, reason: 'MESH_NODE_B manquant');
@@ -118,8 +137,7 @@ void main() {
     final bobReaction = bob.messages
         .firstWhere((m) => m.emoji != 0 && m.from != bob.myNodeNum)
         .timeout(const Duration(minutes: 2));
-    await tester.longPress(bobMsg);
-    await settle(tester);
+    await openActions(tester, bobMsg, const Key('react-👍'));
     await tester.tap(find.byKey(const Key('react-👍')));
     await settle(tester);
     final reaction = await bobReaction;
@@ -133,7 +151,8 @@ void main() {
 
     // 6. Answer B's message from the menu: B receives a reply quoting it.
     await Future<void>.delayed(const Duration(seconds: 3));
-    await tester.longPress(bobMsg);
+    await openActions(tester, bobMsg, const Key('action-reply'));
+    await tester.ensureVisible(find.byKey(const Key('action-reply')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('action-reply')));
     await settle(tester);

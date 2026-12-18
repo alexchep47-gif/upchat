@@ -173,6 +173,35 @@ void main() {
     expect(transcript, contains('${original.text}  👍'));
   }, skip: skip, timeout: liveTimeout);
 
+  test('shared map point reaches the other node, then its deletion too', () async {
+    final app = MeshController(client: alice);
+    final arrives = waitFor(bob.waypointUpdates, (w) => w.name == 'Refuge $tag');
+    final sent = await app.saveWaypoint(
+      latitude: 3.8667,
+      longitude: 11.5167,
+      name: 'Refuge $tag',
+      description: 'Point d’eau à 200 m',
+      emoji: '🏕',
+      lifetime: const Duration(days: 2),
+    );
+    final got = await arrives;
+    expect(got.id, sent.id);
+    expect(got.latitude, closeTo(3.8667, 1e-6));
+    expect(got.longitude, closeTo(11.5167, 1e-6));
+    expect(got.description, 'Point d’eau à 200 m');
+    expect(got.emoji, '🏕');
+    expect(bob.waypoints[sent.id]?.name, 'Refuge $tag');
+    expect(bob.waypointAuthors[sent.id], alice.myNodeNum);
+    expect(app.waypoints().map((w) => w.id), contains(sent.id));
+
+    final gone = waitFor(bob.waypointUpdates, (w) => w.id == sent.id && w.expire == 1);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    await app.deleteWaypoint(sent.id);
+    await gone;
+    expect(bob.waypoints.containsKey(sent.id), isFalse);
+    expect(app.waypoints().map((w) => w.id), isNot(contains(sent.id)));
+  }, skip: skip, timeout: liveTimeout);
+
   test('burst of messages is paced so the firmware accepts all of them', () async {
     final texts = [for (var i = 0; i < 3; i++) 'Rafale $i $tag'];
     final got = <String>{};

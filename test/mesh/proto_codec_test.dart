@@ -95,6 +95,28 @@ void main() {
     });
   });
 
+  group('waypoints', () {
+    test('decode and re-encode exactly like the official bindings', () {
+      final w = Waypoint.decode(fx('waypoint'));
+      expect(w.id, 0x1A2B3C4D);
+      expect(w.latitude, closeTo(3.8483, 1e-9));
+      expect(w.longitude, closeTo(-11.502, 1e-9));
+      expect(w.expire, 1766000000);
+      expect(w.lockedTo, 0x3D82140C);
+      expect(w.name, 'Refuge');
+      expect(w.description, 'Point d\'eau à 200 m');
+      expect(w.emoji, '🏕');
+      expect(hex(w.encode()), hex(fx('waypoint')));
+    });
+
+    test('a deletion carries only the id and a past expiry', () {
+      final w = Waypoint.decode(fx('waypoint_delete'));
+      expect(w.hasPosition, isFalse);
+      expect(w.isExpired(DateTime(2026)), isTrue);
+      expect(hex(Waypoint(id: 0x1A2B3C4D, expire: 1).encode()), hex(fx('waypoint_delete')));
+    });
+  });
+
   group('handshake frames', () {
     test('my_info and config_complete', () {
       final my = FromRadio.decode(fx('from_radio_my_info'));

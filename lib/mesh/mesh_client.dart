@@ -60,6 +60,12 @@ class MeshClient {
   final Map<int, MeshNode> nodes = {};
   final Map<int, MeshChannel> channels = {};
   final Map<int, MeshConfig> configs = {};
+
+  /// Shared map points by id (deleted or expired ones are removed).
+  final Map<int, Waypoint> waypoints = {};
+
+  /// Who created or last changed each waypoint.
+  final Map<int, int> waypointAuthors = {};
   String? lastError;
 
   int get myNodeNum => myInfo?.myNodeNum ?? 0;
@@ -97,6 +103,11 @@ class MeshClient {
 
   /// Human readable notices from the radio (errors, warnings).
   Stream<String> get notices => _noticeCtrl.stream;
+
+  final _waypointCtrl = StreamController<Waypoint>.broadcast();
+
+  /// Every waypoint received or sent (deletions included, with a past expiry).
+  Stream<Waypoint> get waypointUpdates => _waypointCtrl.stream;
 
   void _fire(RadioConnectionEvent e) {
     final before = _machine.state;
@@ -268,6 +279,7 @@ class MeshClient {
     await _statusCtrl.close();
     await _changeCtrl.close();
     await _noticeCtrl.close();
+    await _waypointCtrl.close();
   }
 
   void _abortWaiters(String reason) {
@@ -404,6 +416,8 @@ class MeshClient {
           }
         case PortNum.traceroute:
           _onTraceroute(p, data);
+        case PortNum.waypoint:
+          _applyWaypoint(Waypoint.decode(data.payload), p.from);
       }
     } on FormatException {
       // Malformed application payload from a remote node: ignore it.
@@ -764,6 +778,58 @@ class MeshClient {
 
   /// Gives the phone's position to the radio (fixed position), so it is
   /// shared with the mesh even if the radio has no GPS.
+  /// Minimum gap between two waypoint broadcasts the firmware accepts.
+  static const waypointSpacing = Duration(seconds: 11);
+  DateTime? _lastWaypointSent;
+
+  void _applyWaypoint(Waypoint w, int author) {
+    if (w.id == 0) return;
+    if (w.isExpired(_clock()) || !w.hasPosition) {
+      waypoints.remove(w.id);
+      waypointAuthors.remove(w.id);
+    } else {
+      waypoints[w.id] = w;
+      waypointAuthors[w.id] = author;
+    }
+    _waypointCtrl.add(w);
+    _changeCtrl.add(null);
+  }
+
+  /// Shares a map point on [channel]. Reusing an existing [Waypoint.id]
+  /// updates that point everywhere.
+  Future<Waypoint> sendWaypoint(Waypoint w, {int channel = 0}) async {
+    _requireReady();
+    final locked = waypoints[w.id]?.lockedTo ?? 0;
+    if (locked != 0 && locked != myNodeNum) {
+      throw RadioLinkException('Ce point est verrouillé par un autre nœud');
+    }
+    // The firmware drops a waypoint broadcast that follows the previous one
+    // by less than about ten seconds (measured on the lab radios), so space
+    // them out instead of losing an edit or a deletion.
+    final last = _lastWaypointSent;
+    if (last != null) {
+      final wait = waypointSpacing - _clock().difference(last);
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
+    }
+    _lastWaypointSent = _clock();
+    await _sendPacket(MeshPacket(
+      to: broadcastAddr,
+      channel: channel,
+      id: newPacketId(),
+      wantAck: true,
+      decoded: DataPayload(portnum: PortNum.waypoint, payload: w.encode()),
+    ));
+    _applyWaypoint(w, myNodeNum);
+    return w;
+  }
+
+  /// Removes a shared point for everyone (sent again with a past expiry).
+  Future<void> deleteWaypoint(int id, {int channel = 0}) =>
+      sendWaypoint(Waypoint(id: id, expire: 1), channel: channel);
+
+  /// A fresh random waypoint id.
+  int newWaypointId() => newPacketId();
+
   Future<void> setFixedPosition(double lat, double lon, {int? altitude}) async {
     final p = MeshPosition.fromDegrees(lat, lon, altitude: altitude, time: _nowSeconds());
     await _admin(AdminMessage.setFixedPosition(p));

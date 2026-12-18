@@ -1485,3 +1485,114 @@ const Map<int, String> hardwareLabels = {
 };
 
 String hardwareLabel(int model) => hardwareLabels[model] ?? 'Modèle $model';
+
+// ---------------------------------------------------------------------------
+// Waypoint (WAYPOINT_APP)
+
+/// A shared map point. Sending one again with the same [id] updates it;
+/// an [expire] time in the past deletes it on every radio and app.
+class Waypoint {
+  Waypoint({
+    required this.id,
+    this.latitudeI,
+    this.longitudeI,
+    this.expire = 0,
+    this.lockedTo = 0,
+    this.name = '',
+    this.description = '',
+    this.icon = 0,
+  });
+
+  final int id;
+  final int? latitudeI;
+  final int? longitudeI;
+
+  /// Unix seconds after which the point disappears; 0 = never.
+  final int expire;
+
+  /// Node allowed to edit it; 0 = anyone.
+  final int lockedTo;
+  final String name;
+  final String description;
+
+  /// Unicode code point of the emoji shown on the map; 0 = default pin.
+  final int icon;
+
+  double? get latitude => latitudeI == null ? null : latitudeI! * 1e-7;
+  double? get longitude => longitudeI == null ? null : longitudeI! * 1e-7;
+  bool get hasPosition => latitudeI != null && longitudeI != null && !(latitudeI == 0 && longitudeI == 0);
+  String? get emoji => icon == 0 ? null : String.fromCharCode(icon);
+
+  bool isExpired(DateTime now) => expire != 0 && expire * 1000 <= now.millisecondsSinceEpoch;
+
+  Uint8List encode() {
+    final w = ProtoWriter()..uint(1, id);
+    if (latitudeI != null) w.sfixed32(2, latitudeI, always: true);
+    if (longitudeI != null) w.sfixed32(3, longitudeI, always: true);
+    w
+      ..uint(4, expire)
+      ..uint(5, lockedTo)
+      ..string(6, name)
+      ..string(7, description)
+      ..fixed32(8, icon);
+    return w.toBytes();
+  }
+
+  static Waypoint decode(Uint8List data) {
+    var id = 0, expire = 0, locked = 0, icon = 0;
+    int? lat, lon;
+    var name = '', description = '';
+    for (final f in ProtoReader(data).fields()) {
+      switch (f.number) {
+        case 1:
+          id = f.asUint32;
+        case 2:
+          lat = f.asSfixed32;
+        case 3:
+          lon = f.asSfixed32;
+        case 4:
+          expire = f.asUint32;
+        case 5:
+          locked = f.asUint32;
+        case 6:
+          name = f.asString;
+        case 7:
+          description = f.asString;
+        case 8:
+          icon = f.asUint32;
+      }
+    }
+    return Waypoint(
+      id: id,
+      latitudeI: lat,
+      longitudeI: lon,
+      expire: expire,
+      lockedTo: locked,
+      name: name,
+      description: description,
+      icon: icon,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'lat': latitudeI,
+        'lon': longitudeI,
+        'expire': expire,
+        'locked': lockedTo,
+        'name': name,
+        'desc': description,
+        'icon': icon,
+      };
+
+  static Waypoint fromJson(Map<dynamic, dynamic> j) => Waypoint(
+        id: j['id'] as int,
+        latitudeI: j['lat'] as int?,
+        longitudeI: j['lon'] as int?,
+        expire: (j['expire'] as int?) ?? 0,
+        lockedTo: (j['locked'] as int?) ?? 0,
+        name: (j['name'] as String?) ?? '',
+        description: (j['desc'] as String?) ?? '',
+        icon: (j['icon'] as int?) ?? 0,
+      );
+}
