@@ -234,8 +234,14 @@ void main() {
 
     // Real Android screenshots for people to look at: the script takes them
     // (the screen, or the notification shade pulled down) when asked.
-    Future<void> androidShot(String name, {bool shade = false}) async {
+    // With the window closed Android draws no frames, so a pump would wait
+    // forever: just wait then.
+    Future<void> androidShot(String name, {bool shade = false, bool windowOpen = true}) async {
       debugPrint('UPCHAT_SHOT ${shade ? 'shade' : 'screen'} $name');
+      if (!windowOpen) {
+        await Future<void>.delayed(const Duration(seconds: 6));
+        return;
+      }
       final end = DateTime.now().add(const Duration(seconds: 6));
       while (DateTime.now().isBefore(end)) {
         await tester.pump(const Duration(milliseconds: 200));
@@ -276,7 +282,7 @@ void main() {
       (s) => shown(s).any((n) => n['channel'] == 'radio_link' && '${n['text']}'.contains('non lu')),
       'compte des non-lus dans la notification du service',
     );
-    await androidShot('android-2-message-app-fermee', shade: true);
+    await androidShot('android-2-message-app-fermee', shade: true, windowOpen: false);
 
     // Back to the app (the script reopens the window when asked).
     final openBy = DateTime.now().add(const Duration(seconds: 60));
