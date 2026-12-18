@@ -304,11 +304,11 @@ void main() {
     // The background section of the radio tab.
     await tester.tap(find.byKey(const Key('tab-radio')));
     await settle(tester);
-    // The list is built lazily: scroll until the switch exists.
-    // (Resolved once: the button it is found by scrolls out of the tree.)
-    final radioList = find.byWidget(tester.widget(
-        find.ancestor(of: find.byKey(const Key('radio-disconnect')), matching: find.byType(Scrollable)).first));
-    await tester.scrollUntilVisible(find.byKey(const Key('background-toggle')), 200, scrollable: radioList, maxScrolls: 40);
+    // The list is built lazily: scroll until the switch exists. The list is
+    // found again at each step (the visible one): it rebuilds as the radio
+    // reports, so a widget resolved once goes stale.
+    final radioList = find.byType(Scrollable).hitTestable().first;
+    await tester.scrollUntilVisible(find.byKey(const Key('background-toggle')), 200, scrollable: radioList, maxScrolls: 60);
     await settle(tester);
     await androidShot('android-4-arriere-plan');
     // Back to the top (the list may have been rebuilt meanwhile: find it

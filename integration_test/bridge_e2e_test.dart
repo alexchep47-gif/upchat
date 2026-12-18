@@ -74,8 +74,8 @@ void main() {
 
   /// Scrolls the Radio tab until [f] is built (the list is lazy).
   Future<void> scrollTo(WidgetTester tester, Finder f) async {
-    final list = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(f, 250, scrollable: list, maxScrolls: 40);
+    final list = find.byType(Scrollable).hitTestable().first;
+    await tester.scrollUntilVisible(f, 250, scrollable: list, maxScrolls: 60);
     await settle(tester);
   }
 
@@ -137,7 +137,7 @@ void main() {
     // 3. A message typed in the app reaches radio C, over the Internet.
     final outgoing = 'Salut de l’autre bout $tag';
     final carolGets = carol.messages.firstWhere((m) => m.text == outgoing).timeout(const Duration(seconds: 90));
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, 4000));
+    await tester.drag(find.byType(Scrollable).hitTestable().first, const Offset(0, 4000));
     await settle(tester);
     await tap(tester, find.byKey(const Key('tab-messages')));
     await pumpFor(tester, find.byKey(const Key('conv-ch:0')), what: 'canal principal');
