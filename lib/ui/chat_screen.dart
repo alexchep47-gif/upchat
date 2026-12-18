@@ -1146,7 +1146,9 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.fresh || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) return widget.child;
+    // Same widget structure whether fresh or not: switching it would rebuild
+    // the bubble (and drop a touch in progress) when it stops being fresh.
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) _c.value = 1;
     final curve = CurvedAnimation(parent: _c, curve: Curves.easeOutBack);
     return AnimatedBuilder(
       animation: curve,

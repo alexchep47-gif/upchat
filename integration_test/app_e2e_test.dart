@@ -180,14 +180,12 @@ void main() {
       what: 'réaction sous la bulle',
     );
 
-    // 6. Answer B's message from the menu: B receives a reply quoting it.
+    // 6. Answer B's message by swiping its bubble left (the other way to
+    //    reply; the menu was used above): B receives a reply quoting it.
     await Future<void>.delayed(const Duration(seconds: 3));
-    await openActions(tester, bobMsg, const Key('action-reply'));
-    await tester.ensureVisible(find.byKey(const Key('action-reply')));
+    await tester.timedDrag(bobMsg, const Offset(-110, 0), const Duration(milliseconds: 500));
+    await pumpUntil(tester, find.byKey(const Key('reply-preview')), timeout: const Duration(seconds: 10), what: 'réponse en cours');
     await settle(tester);
-    await tester.tap(find.byKey(const Key('action-reply')));
-    await settle(tester);
-    expect(find.byKey(const Key('reply-preview')), findsOneWidget);
     final answer = 'UpChat e2e $tag réponse citée';
     final bobGotAnswer = bob.messages.firstWhere((m) => m.text == answer).timeout(const Duration(minutes: 2));
     await tester.enterText(find.byKey(const Key('chat-input')), answer);
