@@ -65,6 +65,8 @@ void main() {
     await settle(tester);
     await tester.tap(foundA);
     await pumpUntil(tester, find.byKey(const Key('connection-state-ready')), what: 'radio connectée');
+    // Let the connect screen finish sliding away before touching the tab bar.
+    await settle(tester);
     final myName = find.byKey(const Key('owner-tile'));
     expect(myName, findsOneWidget);
 
