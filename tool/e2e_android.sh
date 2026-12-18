@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 # Runs the Android end-to-end test on a running emulator.
 #
+# The test closes the app's window (like a swipe away from the recent apps)
+# to check that messages still arrive. An app cannot reopen its own window
+# from the background, so this script does it when the test asks, by
+# printing UPCHAT_REOPEN. It also takes real screenshots when the test
+# prints UPCHAT_SHOT (screen or notification shade).
+#
+#   tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=… --dart-define=MESH_NODE_B=…
+set -euo pipefail
+device="$1"
+shift
+
 shots="${SHOTS_DIR:-build/android-shots}"
 mkdir -p "$shots"
 
