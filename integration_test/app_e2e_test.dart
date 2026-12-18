@@ -304,9 +304,13 @@ void main() {
     // The background section of the radio tab.
     await tester.tap(find.byKey(const Key('tab-radio')));
     await settle(tester);
-    await tester.ensureVisible(find.byKey(const Key('background-toggle')));
+    // The list is built lazily: scroll until the switch exists.
+    final radioList = find.ancestor(of: find.byKey(const Key('radio-disconnect')), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('background-toggle')), 200, scrollable: radioList, maxScrolls: 40);
     await settle(tester);
     await androidShot('android-4-arriere-plan');
+    await tester.drag(find.byType(Scrollable).hitTestable().first, const Offset(0, 4000));
+    await settle(tester);
 
     // 10. Disconnecting removes the service and its notification.
     await tester.tap(find.byKey(const Key('tab-radio')));
