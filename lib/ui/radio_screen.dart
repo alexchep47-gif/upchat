@@ -10,7 +10,10 @@ import '../mesh/state/connection_machine.dart';
 import '../platform/permissions.dart';
 import 'channels_screen.dart';
 import 'connect_screen.dart';
+import 'design/widgets.dart';
 import 'format.dart';
+import 'theme.dart';
+import 'update_row.dart';
 
 class RadioScreen extends StatelessWidget {
   const RadioScreen({super.key});
@@ -20,128 +23,139 @@ class RadioScreen extends StatelessWidget {
     final mesh = context.watch<MeshController>();
     final ready = mesh.isReady;
     final me = mesh.client.myNode;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Radio')),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 32),
-        children: [
+    return UpPage(
+      title: 'Radio',
+      slivers: [
+        SliverList.list(children: [
           const _ConnectionCard(),
           if (ready && me != null) ...[
-            const _Section('Ma radio'),
-            ListTile(
-              key: const Key('owner-tile'),
-              leading: NodeBadge(label: me.shortName, seed: me.num, size: 40),
-              title: Text(me.longName),
-              subtitle: Text('${me.id} · ${me.user != null ? hardwareLabel(me.user!.hwModel) : ''}'),
-              trailing: const Icon(Icons.edit_outlined),
-              onTap: () => showDialog<void>(context: context, builder: (_) => _OwnerDialog(mesh: mesh)),
-            ),
-            if (mesh.client.metadata != null)
-              ListTile(
-                leading: const Icon(Icons.info_outline),
-                title: const Text('Micrologiciel'),
-                subtitle: Text(mesh.client.metadata!.firmwareVersion),
-              ),
-            ListTile(
-              leading: const Icon(Icons.settings_input_antenna),
-              title: const Text('Réglages LoRa'),
-              subtitle: Text(_loraSummary(mesh)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LoraSettingsScreen())),
-            ),
-            ListTile(
-              key: const Key('open-channels'),
-              leading: const Icon(Icons.forum_outlined),
-              title: const Text('Canaux'),
-              subtitle: Text('${mesh.client.activeChannels.length} actif(s) · partager, importer, chiffrer'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ChannelsScreen())),
-            ),
-            const _PositionTile(),
-          ],
-          const _Section('Application'),
-          ValueListenableBuilder<ThemeMode>(
-            valueListenable: themeMode,
-            builder: (context, mode, _) => ListTile(
-              leading: const Icon(Icons.brightness_6_outlined),
-              title: const Text('Thème'),
-              trailing: DropdownButton<ThemeMode>(
-                value: mode,
-                underline: const SizedBox.shrink(),
-                onChanged: (m) => setThemeMode(m ?? ThemeMode.system),
-                items: const [
-                  DropdownMenuItem(value: ThemeMode.system, child: Text('Système')),
-                  DropdownMenuItem(value: ThemeMode.light, child: Text('Clair')),
-                  DropdownMenuItem(value: ThemeMode.dark, child: Text('Sombre')),
-                ],
-              ),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.notifications_outlined),
-            title: const Text('Notifications de messages'),
-            subtitle: const Text('Prévenir quand un message arrive et que l’app est en arrière-plan.'),
-            onTap: () async {
-              final ok = await mesh.notifier?.requestPermission() ?? false;
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text(ok
-                      ? 'Notifications activées.'
-                      : 'Notifications refusées : tu verras les messages en ouvrant l’app. Modifiable dans les réglages Android.'),
-                ));
-              }
-            },
-          ),
-          if (mesh.savedRadioLabel != null)
-            ListTile(
-              leading: const Icon(Icons.link_off),
-              title: const Text('Oublier cette radio'),
-              subtitle: Text(mesh.savedRadioLabel!),
-              onTap: () => mesh.forgetRadio(),
-            ),
-          ListTile(
-            leading: const Icon(Icons.delete_forever_outlined),
-            title: const Text('Effacer les données du téléphone'),
-            subtitle: const Text('Messages et nœuds stockés ici. La radio n’est pas modifiée.'),
-            onTap: () async {
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (c) => AlertDialog(
-                  title: const Text('Tout effacer ?'),
-                  content: const Text('Tous les messages enregistrés sur ce téléphone seront supprimés. Action irréversible.'),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
-                    FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Effacer')),
-                  ],
+            InsetGroup(
+              header: 'Ma radio',
+              children: [
+                InsetRow(
+                  key: const Key('owner-tile'),
+                  leading: NodeBadge(label: me.shortName, seed: me.num, size: 40),
+                  title: me.longName,
+                  subtitle: '${me.id} · ${me.user != null ? hardwareLabel(me.user!.hwModel) : ''}',
+                  onTap: () => showDialog<void>(context: context, builder: (_) => _OwnerDialog(mesh: mesh)),
                 ),
-              );
-              if (ok == true) {
-                await mesh.forgetRadio();
-                await LocalStore.instance.wipeAll();
-                mesh.clearHistory();
-              }
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.info_outline),
-            title: const Text('À propos d’UpChat'),
-            onTap: () => showAboutDialog(
-              context: context,
-              applicationName: 'UpChat',
-              applicationVersion: '2.0.0',
-              applicationIcon: Image.asset('assets/upchat_mark.png', width: 48, height: 48),
-              children: const [
-                Text(
-                  'Messagerie sans Internet ni réseau mobile, via une radio LoRa compatible avec le protocole '
-                  'maillé ouvert Meshtastic. UpChat est une application indépendante, non affiliée à ce projet.\n\n'
-                  'Bluetooth : bibliothèque flutter_blue_plus, utilisée ici sous sa licence non commerciale.\n'
-                  'Cartes : © contributeurs OpenStreetMap.',
-                ),
+                if (mesh.client.metadata != null)
+                  InsetRow(
+                    icon: Icons.memory_rounded,
+                    iconColor: const Color(0xFF8E8E93),
+                    title: 'Micrologiciel',
+                    value: mesh.client.metadata!.firmwareVersion,
+                  ),
               ],
             ),
+            InsetGroup(
+              header: 'Réseau maillé',
+              children: [
+                InsetRow(
+                  icon: Icons.settings_input_antenna_rounded,
+                  iconColor: const Color(0xFFF59E2E),
+                  title: 'Réglages LoRa',
+                  subtitle: _loraSummary(mesh),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LoraSettingsScreen())),
+                ),
+                InsetRow(
+                  key: const Key('open-channels'),
+                  icon: Icons.tag_rounded,
+                  iconColor: const Color(0xFF6C5CE7),
+                  title: 'Canaux',
+                  subtitle: '${mesh.client.activeChannels.length} actif(s) · partager, importer, chiffrer',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ChannelsScreen())),
+                ),
+                const _PositionTile(),
+              ],
+            ),
+          ],
+          const _AppearanceGroup(),
+          InsetGroup(
+            header: 'Application',
+            children: [
+              InsetRow(
+                icon: Icons.notifications_rounded,
+                iconColor: const Color(0xFFE8505B),
+                title: 'Notifications de messages',
+                subtitle: 'Prévenir quand un message arrive et que l’app est en arrière-plan.',
+                onTap: () async {
+                  final ok = await mesh.notifier?.requestPermission() ?? false;
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(ok
+                          ? 'Notifications activées.'
+                          : 'Notifications refusées : tu verras les messages en ouvrant l’app. Modifiable dans les réglages Android.'),
+                    ));
+                  }
+                },
+              ),
+              const UpdateRow(),
+              InsetRow(
+                icon: Icons.info_rounded,
+                iconColor: const Color(0xFF8E8E93),
+                title: 'À propos d’UpChat',
+                value: appVersion,
+                onTap: () => showAboutDialog(
+                  context: context,
+                  applicationName: 'UpChat',
+                  applicationVersion: appVersion,
+                  applicationIcon: Image.asset('assets/upchat_mark.png', width: 48, height: 48),
+                  children: const [
+                    Text(
+                      'Messagerie sans Internet ni réseau mobile, via une radio LoRa compatible avec le protocole '
+                      'maillé ouvert Meshtastic. UpChat est une application indépendante, non affiliée à ce projet.\n\n'
+                      'Bluetooth : bibliothèque flutter_blue_plus, utilisée ici sous sa licence non commerciale.\n'
+                      'Cartes : © contributeurs OpenStreetMap.',
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+          InsetGroup(
+            children: [
+              if (mesh.savedRadioLabel != null)
+                InsetRow(
+                  icon: Icons.link_off_rounded,
+                  title: 'Oublier cette radio',
+                  subtitle: mesh.savedRadioLabel!,
+                  destructive: true,
+                  chevron: false,
+                  onTap: () => mesh.forgetRadio(),
+                ),
+              InsetRow(
+                icon: Icons.delete_forever_rounded,
+                title: 'Effacer les données du téléphone',
+                subtitle: 'Messages et nœuds stockés ici. La radio n’est pas modifiée.',
+                destructive: true,
+                chevron: false,
+                onTap: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (c) => AlertDialog(
+                      title: const Text('Tout effacer ?'),
+                      content: const Text('Tous les messages enregistrés sur ce téléphone seront supprimés. Action irréversible.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+                        TextButton(
+                          onPressed: () => Navigator.pop(c, true),
+                          child: const Text('Effacer', style: TextStyle(color: UpTokens.danger, fontWeight: FontWeight.w600)),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok == true) {
+                    await mesh.forgetRadio();
+                    await LocalStore.instance.wipeAll();
+                    mesh.clearHistory();
+                  }
+                },
+              ),
+            ],
+          ),
+        ]),
+      ],
     );
   }
 
@@ -154,15 +168,47 @@ class RadioScreen extends StatelessWidget {
   }
 }
 
-class _Section extends StatelessWidget {
-  const _Section(this.title);
-  final String title;
+/// Theme, OLED black and glass blur.
+class _AppearanceGroup extends StatelessWidget {
+  const _AppearanceGroup();
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 24, 16, 4),
-        child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Theme.of(context).colorScheme.primary)),
-      );
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([themeMode, UpTokens.oled, UpTokens.blurEnabled]),
+      builder: (context, _) => InsetGroup(
+        header: 'Apparence',
+        footer: 'Sans effet verre, les barres deviennent opaques : plus lisible et plus économe en batterie.',
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Segmented(
+              index: ThemeMode.values.indexOf(themeMode.value),
+              onChanged: (i) => setThemeMode(ThemeMode.values[i]),
+              segments: const [
+                (Key('theme-system'), Icons.brightness_auto_rounded, 'Auto'),
+                (Key('theme-light'), Icons.light_mode_rounded, 'Clair'),
+                (Key('theme-dark'), Icons.dark_mode_rounded, 'Sombre'),
+              ],
+            ),
+          ),
+          InsetRow(
+            icon: Icons.contrast_rounded,
+            iconColor: const Color(0xFF1C1C1E),
+            title: 'Noir OLED',
+            subtitle: 'Fond noir pur en mode sombre',
+            trailing: Switch.adaptive(value: UpTokens.oled.value, onChanged: UpTokens.setOled),
+          ),
+          InsetRow(
+            icon: Icons.blur_on_rounded,
+            iconColor: UpTokens.accent,
+            title: 'Effet verre',
+            trailing: Switch.adaptive(value: UpTokens.blurEnabled.value, onChanged: UpTokens.setBlur),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ConnectionCard extends StatelessWidget {
@@ -171,34 +217,68 @@ class _ConnectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mesh = context.watch<MeshController>();
+    final t = UpTokens.of(context);
     final s = mesh.state;
-    final (IconData icon, String title) = switch (s) {
-      RadioConnectionState.ready => (Icons.check_circle, 'Connectée'),
-      RadioConnectionState.connecting => (Icons.sync, 'Connexion…'),
-      RadioConnectionState.configuring => (Icons.downloading, 'Lecture de la radio…'),
-      RadioConnectionState.disconnecting => (Icons.sync_disabled, 'Déconnexion…'),
-      RadioConnectionState.failed => (Icons.error_outline, 'Connexion perdue'),
-      RadioConnectionState.disconnected => (Icons.portable_wifi_off, 'Aucune radio connectée'),
+    final (IconData icon, String title, Color color) = switch (s) {
+      RadioConnectionState.ready => (Icons.cell_tower_rounded, 'Connectée', UpTokens.accent),
+      RadioConnectionState.connecting => (Icons.sync_rounded, 'Connexion…', UpTokens.accent),
+      RadioConnectionState.configuring => (Icons.downloading_rounded, 'Lecture de la radio…', UpTokens.accent),
+      RadioConnectionState.disconnecting => (Icons.sync_disabled_rounded, 'Déconnexion…', const Color(0xFF8E8E93)),
+      RadioConnectionState.failed => (Icons.error_outline_rounded, 'Connexion perdue', UpTokens.danger),
+      RadioConnectionState.disconnected => (Icons.portable_wifi_off_rounded, 'Aucune radio connectée', const Color(0xFF8E8E93)),
     };
     final busy = s == RadioConnectionState.connecting || s == RadioConnectionState.configuring;
-    return Card(
+    return Padding(
       key: const Key('connection-card'),
-      margin: const EdgeInsets.all(16),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: s == RadioConnectionState.ready
+                ? const [Color(0xFF39B7F2), UpTokens.accentDeep, UpTokens.indigo]
+                : [t.surface, t.surface],
+          ),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(icon, size: 28),
-                const SizedBox(width: 12),
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: s == RadioConnectionState.ready ? Colors.white.withValues(alpha: 0.2) : color.withValues(alpha: 0.14),
+                  ),
+                  child: busy
+                      ? const Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator(strokeWidth: 2.4))
+                      : Icon(icon, color: s == RadioConnectionState.ready ? Colors.white : color, size: 28),
+                ),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title, key: Key('connection-state-${s.name}'), style: Theme.of(context).textTheme.titleMedium),
-                      if (mesh.savedRadioLabel != null) Text(mesh.savedRadioLabel!),
+                      Text(
+                        title,
+                        key: Key('connection-state-${s.name}'),
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.3,
+                          color: s == RadioConnectionState.ready ? Colors.white : t.text,
+                        ),
+                      ),
+                      if (mesh.savedRadioLabel != null)
+                        Text(
+                          mesh.savedRadioLabel!,
+                          style: TextStyle(color: s == RadioConnectionState.ready ? Colors.white70 : t.textSecondary, fontSize: 14),
+                        ),
                     ],
                   ),
                 ),
@@ -206,28 +286,35 @@ class _ConnectionCard extends StatelessWidget {
             ),
             if (mesh.error != null && s != RadioConnectionState.ready)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(mesh.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(mesh.error!, style: const TextStyle(color: UpTokens.danger, fontSize: 14)),
               ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (s == RadioConnectionState.ready || busy)
-                  OutlinedButton(
-                    key: const Key('radio-disconnect'),
-                    onPressed: () => mesh.disconnect(),
-                    child: const Text('Déconnecter'),
-                  )
-                else ...[
-                  FilledButton.icon(
-                    key: const Key('radio-connect'),
-                    icon: const Icon(Icons.add_link),
-                    label: const Text('Connecter une radio'),
-                    onPressed: () => Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => const ConnectScreen())),
+            const SizedBox(height: 14),
+            if (s == RadioConnectionState.ready || busy)
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  key: const Key('radio-disconnect'),
+                  style: s == RadioConnectionState.ready
+                      ? OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54))
+                      : null,
+                  onPressed: () => mesh.disconnect(),
+                  child: const Text('Déconnecter'),
+                ),
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('radio-connect'),
+                      icon: const Icon(Icons.add_link_rounded),
+                      label: const Text('Connecter une radio'),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => const ConnectScreen())),
+                    ),
                   ),
-                  if (mesh.savedRadioLabel != null)
+                  if (mesh.savedRadioLabel != null) ...[
+                    const SizedBox(width: 10),
                     OutlinedButton(
                       onPressed: () async {
                         if (mesh.savedRadioLabel!.startsWith('Bluetooth') && !await Permissions.bluetooth(context)) return;
@@ -235,9 +322,9 @@ class _ConnectionCard extends StatelessWidget {
                       },
                       child: const Text('Reconnecter'),
                     ),
+                  ],
                 ],
-              ],
-            ),
+              ),
           ],
         ),
       ),
@@ -352,11 +439,13 @@ class _PositionTileState extends State<_PositionTile> {
   @override
   Widget build(BuildContext context) {
     final mesh = context.watch<MeshController>();
-    return ListTile(
-      leading: const Icon(Icons.my_location),
-      title: const Text('Fixer la position de la radio'),
-      subtitle: const Text('Utilise la position actuelle du téléphone (utile si la radio n’a pas de GPS).'),
-      trailing: _busy ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+    return InsetRow(
+      icon: Icons.my_location_rounded,
+      iconColor: const Color(0xFF3B83D6),
+      title: 'Fixer la position de la radio',
+      subtitle: 'Utilise la position actuelle du téléphone (utile si la radio n’a pas de GPS).',
+      trailing: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+      chevron: false,
       onTap: _busy || !mesh.isReady ? null : _share,
     );
   }

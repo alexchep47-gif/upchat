@@ -1,19 +1,191 @@
 package com.upchat.app
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    private val main = Handler(Looper.getMainLooper())
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "upchat/platform")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                    "discoverRadios" -> {
+                        val timeout = (call.argument<Int>("timeoutMs") ?: 4000).coerceIn(1000, 15000)
+                        discoverRadios(timeout.toLong()) { list -> result.success(list) }
+                    }
+                    "appInfo" -> result.success(appInfo())
+                    "updateDirectory" -> result.success(updateDirectory().path)
+                    "installUpdate" -> installUpdate(call.argument<String>("path"), result)
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /**
+     * Radios on Wi-Fi announce "_meshtastic._tcp" over mDNS. Browse for
+     * [timeoutMs], resolve each service one after the other (the system
+     * resolves one at a time), and answer with host, port and name.
+     */
+    private fun discoverRadios(timeoutMs: Long, done: (List<Map<String, Any>>) -> Unit) {
+        val nsd = getSystemService(Context.NSD_SERVICE) as? NsdManager
+        if (nsd == null) {
+            done(emptyList()); return
+        }
+        val found = mutableListOf<NsdServiceInfo>()
+        var finished = false
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) {}
+            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onServiceFound(info: NsdServiceInfo) {
+                main.post { if (found.none { it.serviceName == info.serviceName }) found.add(info) }
+            }
+            override fun onServiceLost(info: NsdServiceInfo) {}
+        }
+        try {
+            nsd.discoverServices("_meshtastic._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (e: Exception) {
+            done(emptyList()); return
+        }
+        main.postDelayed({
+            if (finished) return@postDelayed
+            finished = true
+            try { nsd.stopServiceDiscovery(listener) } catch (_: Exception) {}
+            resolveAll(nsd, found.toList(), mutableListOf(), done)
+        }, timeoutMs)
+    }
+
+    private val resolver = Executors.newSingleThreadExecutor()
+
+    @Suppress("DEPRECATION")
+    private fun resolveAll(
+        nsd: NsdManager,
+        left: List<NsdServiceInfo>,
+        out: MutableList<Map<String, Any>>,
+        done: (List<Map<String, Any>>) -> Unit,
+    ) {
+        if (left.isEmpty()) {
+            main.post { done(out) }; return
+        }
+        val head = left.first()
+        val rest = left.drop(1)
+        var answered = false
+        fun next(info: NsdServiceInfo?) {
+            if (answered) return
+            answered = true
+            val host = info?.let { hostOf(it) }
+            if (info != null && host != null) {
+                out.add(mapOf("host" to host, "port" to info.port, "name" to info.serviceName))
+            }
+            main.post { resolveAll(nsd, rest, out, done) }
+        }
+        // A resolve that never answers must not block the others.
+        main.postDelayed({ next(null) }, 3000)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                val cb = object : NsdManager.ServiceInfoCallback {
+                    override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) { main.post { next(null) } }
+                    override fun onServiceUpdated(info: NsdServiceInfo) {
+                        try { nsd.unregisterServiceInfoCallback(this) } catch (_: Exception) {}
+                        main.post { next(info) }
+                    }
+                    override fun onServiceLost() {}
+                    override fun onServiceInfoCallbackUnregistered() {}
+                }
+                nsd.registerServiceInfoCallback(head, resolver, cb)
+            } else {
+                nsd.resolveService(head, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) { main.post { next(null) } }
+                    override fun onServiceResolved(info: NsdServiceInfo) { main.post { next(info) } }
+                })
+            }
+        } catch (e: Exception) {
+            next(null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hostOf(info: NsdServiceInfo): String? {
+        val addresses = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)
+        val v4 = addresses.firstOrNull { it is java.net.Inet4Address } ?: addresses.firstOrNull()
+        return v4?.hostAddress
+    }
+
+    private fun appInfo(): Map<String, Any> {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        return mapOf(
+            "version" to (info.versionName ?: ""),
+            "build" to info.longVersionCode,
+            "abis" to Build.SUPPORTED_ABIS.toList(),
+        )
+    }
+
+    private fun updateDirectory(): File = File(cacheDir, "updates").apply { mkdirs() }
+
+    /**
+     * Opens Android's installer on a downloaded update, after checking that it is
+     * UpChat, signed with the same key, and newer. Android checks the signature
+     * again; the user confirms in the system dialog.
+     */
+    private fun installUpdate(path: String?, result: MethodChannel.Result) {
+        val file = path?.let { File(it).canonicalFile }
+        if (file == null || !file.isFile || file.parentFile != updateDirectory().canonicalFile) {
+            result.error("UPDATE_FILE", "Fichier de mise à jour introuvable.", null)
+            return
+        }
+        val problem = updateProblem(file)
+        if (problem != null) {
+            file.delete()
+            result.error("UPDATE_REJECTED", problem, null)
+            return
+        }
+        if (!packageManager.canRequestPackageInstalls()) {
+            // One-time permission: "Allow from this source" for UpChat.
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            result.success("needs_permission")
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+            result.success("started")
+        } catch (_: ActivityNotFoundException) {
+            result.error("UPDATE_INSTALLER", "Installateur Android introuvable.", null)
+        }
+    }
+
+    private fun updateProblem(file: File): String? {
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        val update = packageManager.getPackageArchiveInfo(file.path, flags)
+            ?: return "Fichier de mise à jour illisible."
+        if (update.packageName != packageName) return "Ce fichier n’est pas UpChat."
+        val installed = packageManager.getPackageInfo(packageName, flags)
+        val newSigners = update.signingInfo?.apkContentsSigners?.toSet().orEmpty()
+        val ourSigners = installed.signingInfo?.apkContentsSigners?.toSet().orEmpty()
+        if (newSigners.isEmpty() || newSigners != ourSigners) return "Signature différente : mise à jour refusée."
+        if (update.longVersionCode <= installed.longVersionCode) return "Cette version est déjà installée."
+        return null
     }
 }

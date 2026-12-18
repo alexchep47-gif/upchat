@@ -5,7 +5,10 @@ import '../app/mesh_controller.dart';
 import '../mesh/models.dart';
 import '../mesh/proto/messages.dart';
 import 'chat_screen.dart';
+import 'design/glass.dart';
+import 'design/widgets.dart';
 import 'format.dart';
+import 'theme.dart';
 
 class NodeDetailScreen extends StatefulWidget {
   const NodeDetailScreen({super.key, required this.nodeNum});
@@ -51,7 +54,9 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
     final mesh = context.watch<MeshController>();
     final node = mesh.client.nodes[widget.nodeNum];
     if (node == null) {
-      return Scaffold(appBar: AppBar(), body: const Center(child: Text('Nœud retiré')));
+      return const UpPage(title: 'Nœud', largeTitle: false, slivers: [
+        SliverToBoxAdapter(child: EmptyState(icon: Icons.hub_rounded, title: 'Nœud retiré', message: 'Il n’est plus dans la liste.')),
+      ]);
     }
     final isMe = node.num == mesh.myNum;
     final me = mesh.client.myNode;
@@ -60,49 +65,73 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
     final env = node.environment;
     final pos = node.position;
 
-    Widget row(IconData icon, String label, String value) => ListTile(
-          dense: true,
-          leading: Icon(icon),
-          title: Text(label),
-          trailing: Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
-        );
+    final t = UpTokens.of(context);
+    Widget row(IconData icon, String label, String value) =>
+        InsetRow(icon: icon, iconColor: const Color(0xFF8E8E93), title: label, value: value, chevron: false);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(node.longName)),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
-        children: [
-          const SizedBox(height: 20),
-          Center(child: NodeBadge(label: node.shortName, seed: node.num, size: 80)),
+    final info = <Widget>[
+      if (node.user != null) row(Icons.memory_rounded, 'Matériel', hardwareLabel(node.user!.hwModel)),
+      if (node.user != null) row(Icons.badge_rounded, 'Rôle', deviceRoleLabels[node.user!.role] ?? '—'),
+      if (!isMe) row(Icons.access_time_rounded, 'Entendu', relativeTime(node.lastHeardAt)),
+      if (!isMe && node.hopsAway != null) row(Icons.call_split_rounded, 'Sauts', node.hopsAway == 0 ? 'direct' : '${node.hopsAway}'),
+      if (!isMe && node.snr != 0) row(Icons.network_check_rounded, 'Signal (SNR)', '${node.snr.toStringAsFixed(1)} dB'),
+      if (!isMe && node.rssi != null) row(Icons.signal_cellular_alt_rounded, 'RSSI', '${node.rssi} dBm'),
+      if (dist != null) row(Icons.straighten_rounded, 'Distance', distanceLabel(dist)),
+    ];
+    final telemetry = <Widget>[
+      if (pos != null && pos.isValid)
+        row(Icons.place_rounded, 'Position', '${pos.latitude!.toStringAsFixed(4)}, ${pos.longitude!.toStringAsFixed(4)}'),
+      if (pos?.altitude != null) row(Icons.terrain_rounded, 'Altitude', '${pos!.altitude} m'),
+      if (dm?.batteryLevel != null)
+        row(Icons.battery_std_rounded, 'Batterie', dm!.batteryLevel! > 100 ? 'secteur' : '${dm.batteryLevel} %'),
+      if (dm?.voltage != null && dm!.voltage! > 0) row(Icons.bolt_rounded, 'Tension', '${dm.voltage!.toStringAsFixed(2)} V'),
+      if (dm?.channelUtilization != null)
+        row(Icons.waves_rounded, 'Occupation du canal', '${dm!.channelUtilization!.toStringAsFixed(1)} %'),
+      if (dm?.airUtilTx != null) row(Icons.upload_rounded, 'Temps d’émission', '${dm!.airUtilTx!.toStringAsFixed(2)} %'),
+      if (dm?.uptimeSeconds != null) row(Icons.timer_rounded, 'Allumé depuis', _uptime(dm!.uptimeSeconds!)),
+      if (env?.temperature != null) row(Icons.thermostat_rounded, 'Température', '${env!.temperature!.toStringAsFixed(1)} °C'),
+      if (env?.relativeHumidity != null) row(Icons.water_drop_rounded, 'Humidité', '${env!.relativeHumidity!.round()} %'),
+      if (env?.barometricPressure != null)
+        row(Icons.speed_rounded, 'Pression', '${env!.barometricPressure!.toStringAsFixed(0)} hPa'),
+    ];
+
+    return UpPage(
+      title: node.longName,
+      largeTitle: false,
+      slivers: [
+        SliverList.list(children: [
           const SizedBox(height: 8),
-          Center(child: Text(node.id, style: Theme.of(context).textTheme.bodySmall)),
-          const SizedBox(height: 16),
+          Center(child: NodeBadge(label: node.shortName, seed: node.num, size: 96)),
+          const SizedBox(height: 12),
+          Text(node.longName,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: t.text, letterSpacing: -0.4)),
+          const SizedBox(height: 2),
+          Text(isMe ? '${node.id} · ta radio' : node.id,
+              textAlign: TextAlign.center, style: TextStyle(color: t.textSecondary, fontSize: 15)),
+          const SizedBox(height: 18),
           if (!isMe)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
+              child: Row(
                 children: [
-                  FilledButton.icon(
-                    icon: const Icon(Icons.lock_outline),
-                    label: const Text('Message privé'),
-                    onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  _ActionTile(
+                    icon: Icons.chat_bubble_rounded,
+                    label: 'Message',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                       builder: (_) => ChatScreen(conversation: ConversationKey.direct(node.num)),
                     )),
                   ),
-                  OutlinedButton.icon(
-                    icon: _tracing
-                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.route),
-                    label: const Text('Tracer la route'),
-                    onPressed: _tracing || !mesh.isReady ? null : () => _trace(mesh),
+                  _ActionTile(
+                    icon: Icons.route_rounded,
+                    label: 'Route',
+                    busy: _tracing,
+                    onTap: _tracing || !mesh.isReady ? null : () => _trace(mesh),
                   ),
-                  OutlinedButton.icon(
-                    icon: Icon(node.isFavorite ? Icons.star : Icons.star_border),
-                    label: Text(node.isFavorite ? 'Favori' : 'Ajouter aux favoris'),
-                    onPressed: !mesh.isReady
+                  _ActionTile(
+                    icon: node.isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
+                    label: node.isFavorite ? 'Favori' : 'Favoris',
+                    onTap: !mesh.isReady
                         ? null
                         : () => _run(() => mesh.client.setFavorite(node.num, !node.isFavorite), 'Favoris mis à jour'),
                   ),
@@ -110,48 +139,32 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
               ),
             ),
           if (_traceResult != null)
-            Card(
-              margin: const EdgeInsets.all(16),
-              child: Padding(padding: const EdgeInsets.all(14), child: Text(_traceResult!)),
+            InsetGroup(header: 'Route', children: [
+              Padding(padding: const EdgeInsets.all(16), child: Text(_traceResult!, style: TextStyle(color: t.text, fontSize: 15))),
+            ]),
+          if (info.isNotEmpty) InsetGroup(header: 'Liaison', children: info),
+          if (telemetry.isNotEmpty) InsetGroup(header: 'Mesures', children: telemetry),
+          if (!isMe)
+            InsetGroup(
+              footer: 'Il réapparaîtra s’il est entendu à nouveau.',
+              children: [
+                InsetRow(
+                  icon: Icons.delete_rounded,
+                  title: 'Retirer de la liste',
+                  destructive: true,
+                  chevron: false,
+                  onTap: !mesh.isReady
+                      ? null
+                      : () async {
+                          final nav = Navigator.of(context);
+                          await _run(() => mesh.removeNode(node.num), 'Nœud retiré');
+                          if (mounted) nav.pop();
+                        },
+                ),
+              ],
             ),
-          const Divider(),
-          if (node.user != null) row(Icons.memory, 'Matériel', hardwareLabel(node.user!.hwModel)),
-          if (node.user != null) row(Icons.badge_outlined, 'Rôle', deviceRoleLabels[node.user!.role] ?? '—'),
-          if (!isMe) row(Icons.access_time, 'Entendu', relativeTime(node.lastHeardAt)),
-          if (!isMe && node.hopsAway != null) row(Icons.call_split, 'Sauts', node.hopsAway == 0 ? 'direct' : '${node.hopsAway}'),
-          if (!isMe && node.snr != 0) row(Icons.network_check, 'Signal (SNR)', '${node.snr.toStringAsFixed(1)} dB'),
-          if (!isMe && node.rssi != null) row(Icons.signal_cellular_alt, 'RSSI', '${node.rssi} dBm'),
-          if (dist != null) row(Icons.straighten, 'Distance', distanceLabel(dist)),
-          if (pos != null && pos.isValid)
-            row(Icons.place_outlined, 'Position', '${pos.latitude!.toStringAsFixed(5)}, ${pos.longitude!.toStringAsFixed(5)}'),
-          if (pos?.altitude != null) row(Icons.terrain, 'Altitude', '${pos!.altitude} m'),
-          if (dm?.batteryLevel != null)
-            row(Icons.battery_std, 'Batterie', dm!.batteryLevel! > 100 ? 'secteur' : '${dm.batteryLevel} %'),
-          if (dm?.voltage != null && dm!.voltage! > 0) row(Icons.bolt, 'Tension', '${dm.voltage!.toStringAsFixed(2)} V'),
-          if (dm?.channelUtilization != null)
-            row(Icons.waves, 'Occupation du canal', '${dm!.channelUtilization!.toStringAsFixed(1)} %'),
-          if (dm?.airUtilTx != null) row(Icons.upload, 'Temps d’émission', '${dm!.airUtilTx!.toStringAsFixed(2)} %'),
-          if (dm?.uptimeSeconds != null) row(Icons.timer_outlined, 'Allumé depuis', _uptime(dm!.uptimeSeconds!)),
-          if (env?.temperature != null) row(Icons.thermostat, 'Température', '${env!.temperature!.toStringAsFixed(1)} °C'),
-          if (env?.relativeHumidity != null) row(Icons.water_drop_outlined, 'Humidité', '${env!.relativeHumidity!.round()} %'),
-          if (env?.barometricPressure != null)
-            row(Icons.speed, 'Pression', '${env!.barometricPressure!.toStringAsFixed(0)} hPa'),
-          if (!isMe) ...[
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: const Text('Retirer de la liste'),
-              subtitle: const Text('Il réapparaîtra s’il est entendu à nouveau.'),
-              enabled: mesh.isReady,
-              onTap: () async {
-                final nav = Navigator.of(context);
-                await _run(() => mesh.removeNode(node.num), 'Nœud retiré');
-                if (mounted) nav.pop();
-              },
-            ),
-          ],
-        ],
-      ),
+        ]),
+      ],
     );
   }
 
@@ -160,5 +173,42 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
     if (d.inDays > 0) return '${d.inDays} j ${d.inHours % 24} h';
     if (d.inHours > 0) return '${d.inHours} h ${d.inMinutes % 60} min';
     return '${d.inMinutes} min';
+  }
+}
+
+/// Round action tile under the avatar (message, route, favourite).
+class _ActionTile extends StatelessWidget {
+  const _ActionTile({required this.icon, required this.label, required this.onTap, this.busy = false});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    final color = onTap == null ? t.textSecondary : UpTokens.accent;
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Pressable(
+          onTap: onTap,
+          child: Container(
+            height: 64,
+            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(14)),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                busy
+                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(icon, color: color, size: 24),
+                const SizedBox(height: 4),
+                Text(label, style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w500)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

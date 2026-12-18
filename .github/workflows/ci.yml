@@ -61,7 +61,8 @@ jobs:
         env:
           MESH_NODE_A: 127.0.0.1:4403
           MESH_NODE_B: 127.0.0.1:4404
-        run: flutter test --tags live test/live --reporter expanded
+        # One file at a time: a radio serves one API client at a time.
+        run: flutter test --tags live test/live --concurrency=1 --reporter expanded
       - name: Journaux des radios
         if: always()
         run: |

@@ -6,6 +6,8 @@ import 'package:provider/provider.dart';
 
 import '../app/mesh_controller.dart';
 import '../platform/permissions.dart';
+import 'design/glass.dart';
+import 'design/widgets.dart';
 import 'format.dart';
 import 'node_detail_screen.dart';
 import 'theme.dart';
@@ -55,8 +57,9 @@ class _MapScreenState extends State<MapScreen> {
     final points = [for (final n in located) LatLng(n.position!.latitude!, n.position!.longitude!)];
     final initial = points.isNotEmpty ? points.first : const LatLng(3.848, 11.502);
 
+    final t = UpTokens.of(context);
+    final pad = MediaQuery.paddingOf(context);
     return Scaffold(
-      appBar: AppBar(title: Text('Carte · ${located.length} nœud${located.length > 1 ? 's' : ''} placé${located.length > 1 ? 's' : ''}')),
       body: Stack(
         children: [
           FlutterMap(
@@ -119,28 +122,66 @@ class _MapScreenState extends State<MapScreen> {
               SimpleAttributionLayer.singleLink(text: '© contributeurs OpenStreetMap'),
             ],
           ),
-          if (located.isEmpty)
-            Positioned(
-              left: 16,
-              right: 16,
-              top: 16,
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Text(
-                    mesh.isReady
-                        ? 'Aucune radio n’a encore partagé sa position. Elles apparaîtront ici dès qu’elles l’envoient.'
-                        : 'Connecte ta radio pour voir les nœuds du maillage sur la carte.',
+          Positioned(
+            left: 16,
+            right: 16,
+            top: pad.top + 8,
+            child: Column(
+              children: [
+                Lifted(
+                  child: Glass(
+                    radius: 22,
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.map_rounded, color: UpTokens.accent, size: 20),
+                        const SizedBox(width: 8),
+                        Text('Carte', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text)),
+                        Text(
+                          '  ·  ${located.length} nœud${located.length > 1 ? 's' : ''} placé${located.length > 1 ? 's' : ''}',
+                          style: TextStyle(fontSize: 15, color: t.textSecondary),
+                        ),
+                      ],
+                    ),
                   ),
+                ),
+                if (located.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Glass(
+                      radius: 18,
+                      padding: const EdgeInsets.all(14),
+                      child: Text(
+                        mesh.isReady
+                            ? 'Aucune radio n’a encore partagé sa position. Elles apparaîtront ici dès qu’elles l’envoient.'
+                            : 'Connecte ta radio pour voir les nœuds du maillage sur la carte.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: t.text, fontSize: 15),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Positioned(
+            right: 16,
+            bottom: pad.bottom + 12,
+            child: Lifted(
+              radius: 26,
+              child: Glass(
+                radius: 26,
+                child: SizedBox(
+                  width: 52,
+                  height: 52,
+                  child: _locating
+                      ? const Padding(padding: EdgeInsets.all(15), child: CircularProgressIndicator(strokeWidth: 2.4))
+                      : UpIconButton(icon: Icons.near_me_rounded, tooltip: 'Me localiser', onTap: _locate),
                 ),
               ),
             ),
+          ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        tooltip: 'Me localiser',
-        onPressed: _locating ? null : _locate,
-        child: _locating ? const CircularProgressIndicator() : const Icon(Icons.my_location),
       ),
     );
   }

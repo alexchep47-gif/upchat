@@ -56,9 +56,14 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const Key('connect-tab-wifi')));
     await settle(tester);
-    await tester.enterText(find.byKey(const Key('tcp-host')), nodeA);
+    // The app finds radio A by itself on the emulator network (sweep of
+    // 10.0.2.0/24, confirmed with the radio protocol), nothing typed.
+    final hostA = TcpRadioLink.parse(nodeA).address;
+    final foundA = find.byKey(Key('wifi-radio-$hostA'));
+    await pumpUntil(tester, foundA, timeout: const Duration(minutes: 2), what: 'radio A trouvée sur le réseau');
+    await tester.ensureVisible(foundA);
     await settle(tester);
-    await tester.tap(find.byKey(const Key('tcp-connect')));
+    await tester.tap(foundA);
     await pumpUntil(tester, find.byKey(const Key('connection-state-ready')), what: 'radio connectée');
     final myName = find.byKey(const Key('owner-tile'));
     expect(myName, findsOneWidget);
@@ -105,7 +110,7 @@ void main() {
     await pumpUntil(tester, find.text(incoming), timeout: const Duration(minutes: 2), what: 'réponse de B');
 
     // 5. Disconnect cleanly from the UI.
-    await tester.pageBack();
+    await tester.tap(find.byKey(const Key('up-back')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('tab-radio')));
     await settle(tester);

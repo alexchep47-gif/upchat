@@ -1,0 +1,202 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:provider/provider.dart';
+import 'package:upchat/app/mesh_controller.dart';
+import 'package:upchat/app/theme_mode.dart';
+import 'package:upchat/app/update_service.dart';
+import 'package:upchat/mesh/mesh_client.dart';
+import 'package:upchat/mesh/models.dart';
+import 'package:upchat/mesh/transport/tcp_link.dart';
+import 'package:upchat/platform/network_discovery.dart';
+import 'package:upchat/ui/chat_screen.dart';
+import 'package:upchat/ui/connect_screen.dart';
+import 'package:upchat/ui/home_shell.dart';
+import 'package:upchat/ui/node_detail_screen.dart';
+import 'package:upchat/ui/theme.dart';
+import 'package:upchat/ui/update_row.dart';
+
+/// Renders the real app screens, fed by two REAL radio firmware nodes
+/// (tool/mesh_lab.sh): the conversations, messages, nodes and Wi‑Fi search
+/// results come from the radios, nothing is invented. Writes PNGs to
+/// $SCREENS_DIR for design review. Runs on the desktop engine so blur,
+/// shadows and text render exactly as on a phone:
+///
+///   MESH_NODE_A=127.0.0.1:4403 MESH_NODE_B=127.0.0.1:4404 SCREENS_DIR=out \
+///     xvfb-run flutter test integration_test/screens_test.dart -d linux
+void main() {
+  final a = Platform.environment['MESH_NODE_A'];
+  final b = Platform.environment['MESH_NODE_B'];
+  final out = Platform.environment['SCREENS_DIR'];
+  final skip = (a == null || b == null || out == null) ? 'MESH_NODE_A / MESH_NODE_B / SCREENS_DIR manquants' : null;
+
+  late MeshController app;
+  late MeshClient bob;
+  late List<NetworkRadio> found;
+
+  Future<void> loadFonts() async {
+    final dir = '${Platform.environment['FLUTTER_ROOT'] ?? '/opt/flutter'}/bin/cache/artifacts/material_fonts';
+    final roboto = FontLoader('Roboto');
+    for (final w in ['Regular', 'Medium', 'Bold']) {
+      roboto.addFont(Future.value(ByteData.sublistView(File('$dir/Roboto-$w.ttf').readAsBytesSync())));
+    }
+    await roboto.load();
+    final icons = FontLoader('MaterialIcons')
+      ..addFont(Future.value(ByteData.sublistView(File('$dir/MaterialIcons-Regular.otf').readAsBytesSync())));
+    await icons.load();
+  }
+
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() async {
+    if (skip != null) return;
+    await loadFonts();
+    appVersion = '2.1.0';
+  });
+
+  Future<void> shoot(WidgetTester tester, String name, Widget screen, {ThemeMode mode = ThemeMode.light, bool oled = false}) async {
+    tester.view.physicalSize = const Size(1179, 2556); // 393 × 852 pt @3x
+    tester.view.devicePixelRatio = 3;
+    tester.view.padding = const FakeViewPadding(top: 162, bottom: 102);
+    tester.view.viewPadding = const FakeViewPadding(top: 162, bottom: 102);
+    themeMode.value = mode;
+    UpTokens.oled.value = oled;
+    final key = GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(
+      key: key,
+      child: ChangeNotifierProvider<MeshController>.value(
+        value: app,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: UpTheme.light().copyWith(textTheme: UpTheme.light().textTheme.apply(fontFamily: 'Roboto')),
+          darkTheme: UpTheme.dark(oled: oled).copyWith(textTheme: UpTheme.dark(oled: oled).textTheme.apply(fontFamily: 'Roboto')),
+          themeMode: mode,
+          home: DefaultTextStyle.merge(style: const TextStyle(fontFamily: 'Roboto'), child: screen),
+        ),
+      ),
+    ));
+    await _settle(tester);
+    await _save(tester, key, '$out/$name.png');
+  }
+
+  testWidgets('captures', (tester) async {
+    await tester.runAsync(() async {
+      // Real Wi‑Fi search on this machine's networks (finds the lab radios).
+      // Done first: probing a radio drops the client already connected to it.
+      found = await NetworkRadioFinder().search(mdnsWindow: Duration.zero).toList();
+      await Future<void>.delayed(const Duration(seconds: 2));
+      app = MeshController();
+      bob = MeshClient();
+      await app.connectNetwork(a!).timeout(const Duration(seconds: 60));
+      await bob.connect(() => TcpRadioLink.parse(b!)).timeout(const Duration(seconds: 60));
+      // A real conversation on the shared channel, and a private message.
+      Future<void> fromBob(String text) async {
+        final got = app.client.messages.firstWhere((m) => m.text == text).timeout(const Duration(seconds: 60));
+        await bob.sendText(text);
+        await got;
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+
+      Future<void> fromMe(String text) async {
+        final got = bob.messages.firstWhere((m) => m.text == text).timeout(const Duration(seconds: 60));
+        await app.send(ConversationKey.channel(0), text);
+        await got;
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+
+      await fromBob('Salut ! Tu me reçois depuis le toit ?');
+      await fromMe('Oui, 5 sur 5. Message passé par la radio LoRa, sans réseau mobile.');
+      await fromBob('Parfait. On se retrouve au marché à 16 h ?');
+      await fromMe('Ça marche, à tout à l’heure.');
+      await fromBob('Je laisse la radio allumée sur le toit pour relayer les autres.');
+      // Wait for delivery states and node info to settle.
+      for (var i = 0; i < 20 && app.client.nodes[bob.myNodeNum]?.lastHeardAt == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    });
+    ConnectScreen.finderFactory = () => _Found(found);
+
+    await shoot(tester, '01-messages-clair', const HomeShell());
+    await shoot(tester, '02-messages-sombre', const HomeShell(), mode: ThemeMode.dark);
+    await shoot(tester, '03-discussion-clair', ChatScreen(conversation: ConversationKey.channel(0)));
+    await shoot(tester, '04-discussion-sombre', ChatScreen(conversation: ConversationKey.channel(0)), mode: ThemeMode.dark);
+    await shoot(tester, '05-discussion-oled', ChatScreen(conversation: ConversationKey.channel(0)), mode: ThemeMode.dark, oled: true);
+
+    // Nodes and radio tabs.
+    await shoot(tester, '06-noeuds-clair', const HomeShell());
+    await tester.tap(find.byKey(const Key('tab-nodes')));
+    await _settle(tester);
+    await _save(tester, null, '$out/06-noeuds-clair.png');
+    await shoot(tester, '07-radio-clair', const HomeShell());
+    await tester.tap(find.byKey(const Key('tab-radio')));
+    await _settle(tester);
+    await _save(tester, null, '$out/07-radio-clair.png');
+    await shoot(tester, '08-radio-sombre', const HomeShell(), mode: ThemeMode.dark);
+    await tester.tap(find.byKey(const Key('tab-radio')));
+    await _settle(tester);
+    await _save(tester, null, '$out/08-radio-sombre.png');
+
+    await shoot(tester, '09-noeud-detail', NodeDetailScreen(nodeNum: bob.myNodeNum));
+
+    // Connect screen: Wi‑Fi search results (real), after disconnecting.
+    await tester.runAsync(() => app.disconnect());
+    await shoot(tester, '10-connexion-wifi', const ConnectScreen());
+    await tester.tap(find.byKey(const Key('connect-tab-wifi')));
+    await _settle(tester);
+    await _save(tester, null, '$out/10-connexion-wifi.png');
+    await shoot(tester, '11-connexion-bluetooth-sombre', const ConnectScreen(), mode: ThemeMode.dark);
+
+    // Update sheet with the real latest release (installed version set
+    // older on purpose so the sheet shows).
+    UpdateInfo? release;
+    await tester.runAsync(() async {
+      HttpOverrides.global = null;
+      release = await UpdateService(platform: () async => {'version': '1.9.0', 'abis': <String>['arm64-v8a']}).check();
+    });
+    if (release != null) {
+      await shoot(tester, '12-mise-a-jour', Builder(builder: (context) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => showUpdateSheet(context, release!));
+        return const HomeShell();
+      }));
+      await _settle(tester);
+      await _save(tester, null, '$out/12-mise-a-jour.png');
+    }
+
+    await tester.runAsync(() async {
+      await bob.dispose();
+      await app.client.dispose();
+    });
+  }, skip: skip != null, timeout: const Timeout(Duration(minutes: 6)));
+}
+
+class _Found extends NetworkRadioFinder {
+  _Found(this.list);
+  final List<NetworkRadio> list;
+
+  @override
+  Stream<NetworkRadio> search({Duration mdnsWindow = const Duration(seconds: 4)}) => Stream.fromIterable(list);
+}
+
+/// Lets animations finish (frame by frame, like a real screen).
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 40; i++) {
+    await tester.pump(const Duration(milliseconds: 33));
+  }
+}
+
+Future<void> _save(WidgetTester tester, GlobalKey? key, String path) async {
+  final boundary = key != null
+      ? key.currentContext!.findRenderObject()! as RenderRepaintBoundary
+      : tester.renderObject<RenderRepaintBoundary>(find.byType(RepaintBoundary).first);
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: 3);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    await File(path).create(recursive: true);
+    await File(path).writeAsBytes(bytes!.buffer.asUint8List());
+  });
+}

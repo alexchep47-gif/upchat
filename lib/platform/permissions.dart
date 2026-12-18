@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 /// Permissions are asked one at a time, when the user taps the action that
@@ -23,7 +24,7 @@ class Permissions {
 
     final statuses = await Future.wait(perms.map((p) => p.status));
     if (!context.mounted) return false;
-    if (statuses.every((s) => s.isGranted)) return _adapterOn(context);
+    if (statuses.every((s) => s.isGranted)) return _ready(context, legacy);
     final go = await _explain(
       context,
       icon: Icons.bluetooth_searching,
@@ -37,7 +38,7 @@ class Permissions {
     final result = await perms.request();
     if (result.values.every((s) => s.isGranted)) {
       if (!context.mounted) return false;
-      return _adapterOn(context);
+      return _ready(context, legacy);
     }
     if (context.mounted && result.values.any((s) => s.isPermanentlyDenied)) {
       await _blocked(context, 'Bluetooth', 'Sans Bluetooth, utilise l’onglet Wi‑Fi pour te connecter.');
@@ -88,6 +89,25 @@ class Permissions {
   static Future<bool> _isLegacyBluetooth() async {
     _sdk ??= await _platform.invokeMethod<int>('sdkInt').catchError((_) => 31) ?? 31;
     return _sdk! < 31;
+  }
+
+  /// Bluetooth on, and on Android ≤ 11 the location switch on too: without
+  /// it the system silently returns no Bluetooth device at all.
+  static Future<bool> _ready(BuildContext context, bool legacy) async {
+    if (!await _adapterOn(context)) return false;
+    if (!legacy) return true;
+    if (await Permission.locationWhenInUse.serviceStatus.isEnabled) return true;
+    if (!context.mounted) return false;
+    final open = await _explain(
+      context,
+      icon: Icons.location_off_outlined,
+      title: 'Active la localisation',
+      reason: 'Sur cette version d’Android, la recherche Bluetooth ne trouve aucun appareil tant que la '
+          'localisation du téléphone est coupée. UpChat n’enregistre pas ta position.',
+      alternative: 'Tu peux aussi relier une radio par Wi‑Fi.',
+    );
+    if (open) await Geolocator.openLocationSettings();
+    return await Permission.locationWhenInUse.serviceStatus.isEnabled;
   }
 
   static Future<bool> _adapterOn(BuildContext context) async {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -157,33 +158,101 @@ class BleRadioLink extends RadioLink {
   }
 }
 
-/// One radio found during a Bluetooth scan.
+/// How sure we are that a Bluetooth device is a mesh radio.
+enum BleMatch {
+  /// Advertises the radio service: certainly a radio.
+  radio,
+
+  /// Name follows the radio naming pattern ("Name_1a2b"), or the device is
+  /// already paired: probably a radio whose advertisement hides the service.
+  likely,
+
+  /// Anything else with a name. Shown apart, in case the radio is unusual.
+  other,
+}
+
+/// Sorts one advertisement. Some radios put the service UUID only in the
+/// scan response, which several phones drop when the scan is filtered by
+/// service in hardware: that is why the scan is not filtered and why the
+/// name is checked too.
+BleMatch classifyBleDevice({required String name, required List<String> serviceUuids, bool paired = false}) {
+  final svc = MeshBleUuids.service.str128.toLowerCase();
+  if (serviceUuids.any((u) => u.toLowerCase() == svc)) return BleMatch.radio;
+  if (_radioName.hasMatch(name.trim())) return BleMatch.likely;
+  if (paired && _radioWords.hasMatch(name)) return BleMatch.likely;
+  return BleMatch.other;
+}
+
+/// Default radio Bluetooth name: owner short name, underscore, last four
+/// hex digits of the MAC address ("Meshtastic_1a2b", "ALEX_9f03").
+final _radioName = RegExp(r'^.{1,24}_[0-9a-fA-F]{4}$');
+final _radioWords = RegExp(r'mesh|lora|t-?beam|t-?echo|heltec|rak|wisblock|station ?g|tlora|nano ?g', caseSensitive: false);
+
+/// One device found during a Bluetooth scan.
 class BleRadioCandidate {
-  BleRadioCandidate(this.device, this.name, this.rssi);
+  BleRadioCandidate(this.device, this.name, this.rssi, {this.match = BleMatch.radio, this.paired = false});
   final BluetoothDevice device;
   final String name;
-  final int rssi;
+
+  /// Signal strength in dBm, or null for a paired device not heard yet.
+  final int? rssi;
+  final BleMatch match;
+  final bool paired;
 }
 
 class BleScanner {
-  /// Scans for radios advertising the mesh service for [timeout].
+  /// Scans for [timeout] and streams every named device found, best radios
+  /// first. Radios already paired with the phone, or already connected to
+  /// it (they stop advertising then), are listed straight away.
   static Stream<List<BleRadioCandidate>> scan({Duration timeout = const Duration(seconds: 12)}) {
     final ctrl = StreamController<List<BleRadioCandidate>>();
     StreamSubscription<List<ScanResult>>? sub;
+    final known = <String, BleRadioCandidate>{};
+
+    void emit() {
+      if (ctrl.isClosed) return;
+      final list = known.values.toList()
+        ..sort((a, b) {
+          final m = a.match.index.compareTo(b.match.index);
+          if (m != 0) return m;
+          return (b.rssi ?? -200).compareTo(a.rssi ?? -200);
+        });
+      ctrl.add(list);
+    }
+
     ctrl.onListen = () async {
+      try {
+        final paired = <BluetoothDevice>[
+          ...await FlutterBluePlus.systemDevices([MeshBleUuids.service]).catchError((_) => <BluetoothDevice>[]),
+          if (Platform.isAndroid) ...await FlutterBluePlus.bondedDevices.catchError((_) => <BluetoothDevice>[]),
+        ];
+        for (final d in paired) {
+          final name = d.platformName;
+          if (name.isEmpty) continue;
+          final match = classifyBleDevice(name: name, serviceUuids: const [], paired: true);
+          if (match == BleMatch.other) continue;
+          known[d.remoteId.str] = BleRadioCandidate(d, name, null, match: match, paired: true);
+        }
+        if (known.isNotEmpty) emit();
+      } catch (_) {
+        // Listing paired devices is a bonus; the scan below is what counts.
+      }
       sub = FlutterBluePlus.onScanResults.listen((results) {
-        final list = [
-          for (final r in results)
-            BleRadioCandidate(
-              r.device,
-              r.advertisementData.advName.isNotEmpty ? r.advertisementData.advName : r.device.platformName,
-              r.rssi,
-            ),
-        ]..sort((a, b) => b.rssi.compareTo(a.rssi));
-        if (!ctrl.isClosed) ctrl.add(list);
+        for (final r in results) {
+          final ad = r.advertisementData;
+          final name = ad.advName.isNotEmpty ? ad.advName : r.device.platformName;
+          final uuids = [for (final u in ad.serviceUuids) u.str128];
+          final match = classifyBleDevice(name: name, serviceUuids: uuids);
+          if (name.isEmpty && match != BleMatch.radio) continue;
+          final id = r.device.remoteId.str;
+          final wasPaired = known[id]?.paired ?? false;
+          final best = wasPaired && match == BleMatch.other ? BleMatch.likely : match;
+          known[id] = BleRadioCandidate(r.device, name, r.rssi, match: best, paired: wasPaired);
+        }
+        emit();
       });
       try {
-        await FlutterBluePlus.startScan(withServices: [MeshBleUuids.service], timeout: timeout);
+        await FlutterBluePlus.startScan(timeout: timeout);
         await FlutterBluePlus.isScanning.where((s) => !s).first;
       } catch (e) {
         if (!ctrl.isClosed) ctrl.addError(e);

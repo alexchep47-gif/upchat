@@ -5,6 +5,8 @@ import '../app/mesh_controller.dart';
 import '../mesh/proto/messages.dart';
 import '../mesh/state/connection_machine.dart';
 import 'conversations_screen.dart';
+import 'design/glass.dart';
+import 'design/widgets.dart';
 import 'map_screen.dart';
 import 'nodes_screen.dart';
 import 'radio_screen.dart';
@@ -19,56 +21,173 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
+  static const _barHeight = 64.0;
 
   @override
   Widget build(BuildContext context) {
     final mesh = context.watch<MeshController>();
+    final mq = MediaQuery.of(context);
+    final bottomInset = mq.padding.bottom;
+    // Pages scroll under the floating bar: give them room at the bottom.
+    final pageInsets = mq.padding.copyWith(bottom: bottomInset + _barHeight + 20 + (_bannerVisible(mesh) ? 52 : 0));
     final pages = const [ConversationsScreen(), NodesScreen(), MapScreen(), RadioScreen()];
     return Scaffold(
-      body: Column(
+      extendBody: true,
+      body: Stack(
         children: [
-          Expanded(child: IndexedStack(index: _tab, children: pages)),
-          ConnectionBanner(onOpenRadio: () => setState(() => _tab = 3)),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: [
-          NavigationDestination(
-            key: const Key('tab-messages'),
-            icon: Badge(
-              isLabelVisible: mesh.totalUnread > 0,
-              label: Text('${mesh.totalUnread}'),
-              child: const Icon(Icons.forum_outlined),
+          MediaQuery(
+            data: mq.copyWith(padding: pageInsets, viewPadding: pageInsets),
+            child: IndexedStack(index: _tab, children: pages),
+          ),
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: bottomInset + 10,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConnectionBanner(onOpenRadio: () => setState(() => _tab = 3)),
+                _TabBar(
+                  index: _tab,
+                  unread: mesh.totalUnread,
+                  onSelect: (i) => setState(() => _tab = i),
+                  height: _barHeight,
+                ),
+              ],
             ),
-            selectedIcon: const Icon(Icons.forum),
-            label: 'Messages',
-          ),
-          const NavigationDestination(
-            key: Key('tab-nodes'),
-            icon: Icon(Icons.hub_outlined),
-            selectedIcon: Icon(Icons.hub),
-            label: 'Nœuds',
-          ),
-          const NavigationDestination(
-            key: Key('tab-map'),
-            icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map),
-            label: 'Carte',
-          ),
-          const NavigationDestination(
-            key: Key('tab-radio'),
-            icon: Icon(Icons.settings_input_antenna),
-            label: 'Radio',
           ),
         ],
       ),
     );
   }
+
+  static bool _bannerVisible(MeshController mesh) {
+    if (mesh.state != RadioConnectionState.ready) return true;
+    final lora = mesh.client.configs[ConfigSection.lora]?.lora;
+    return lora != null && lora.region == 0;
+  }
 }
 
-/// Thin strip showing the radio link state, always visible, never blocking.
+class _TabItem {
+  const _TabItem(this.key, this.icon, this.selectedIcon, this.label);
+  final String key;
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+}
+
+/// Floating frosted tab bar with a sliding highlight under the active tab.
+class _TabBar extends StatelessWidget {
+  const _TabBar({required this.index, required this.unread, required this.onSelect, required this.height});
+  final int index;
+  final int unread;
+  final ValueChanged<int> onSelect;
+  final double height;
+
+  static const _items = [
+    _TabItem('tab-messages', Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Messages'),
+    _TabItem('tab-nodes', Icons.hub_outlined, Icons.hub_rounded, 'Nœuds'),
+    _TabItem('tab-map', Icons.map_outlined, Icons.map_rounded, 'Carte'),
+    _TabItem('tab-radio', Icons.settings_input_antenna_rounded, Icons.settings_input_antenna_rounded, 'Radio'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return Lifted(
+      radius: height / 2,
+      child: Glass(
+        radius: height / 2,
+        child: SizedBox(
+          height: height,
+          child: LayoutBuilder(builder: (context, c) {
+            final w = (c.maxWidth - 12) / _items.length;
+            return Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: reduce ? Duration.zero : const Duration(milliseconds: 380),
+                  curve: Curves.easeOutBack,
+                  left: 6 + w * index,
+                  top: 6,
+                  width: w,
+                  height: height - 12,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular((height - 12) / 2),
+                      color: t.dark ? Colors.white.withValues(alpha: 0.10) : UpTokens.accent.withValues(alpha: 0.12),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    const SizedBox(width: 6),
+                    for (var i = 0; i < _items.length; i++)
+                      SizedBox(
+                        width: w,
+                        child: _TabButton(
+                          item: _items[i],
+                          selected: i == index,
+                          badge: i == 0 ? unread : 0,
+                          onTap: () => onSelect(i),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            );
+          }),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabButton extends StatelessWidget {
+  const _TabButton({required this.item, required this.selected, required this.badge, required this.onTap});
+  final _TabItem item;
+  final bool selected;
+  final int badge;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    final color = selected ? UpTokens.accent : t.textSecondary;
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: badge > 0 ? '${item.label}, $badge non lus' : item.label,
+      excludeSemantics: true,
+      child: Pressable(
+        key: Key(item.key),
+        onTap: onTap,
+        scale: 0.9,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedSwitcher(
+                  duration: UpTokens.fast,
+                  child: Icon(selected ? item.selectedIcon : item.icon, key: ValueKey(selected), color: color, size: 25),
+                ),
+                if (badge > 0) Positioned(right: -14, top: -6, child: CountPill(badge)),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(item.label,
+                style: TextStyle(fontSize: 11, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: color)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Radio link state as a small capsule above the tab bar, always visible
+/// while something needs attention, never blocking.
 class ConnectionBanner extends StatelessWidget {
   const ConnectionBanner({super.key, required this.onOpenRadio});
   final VoidCallback onOpenRadio;
@@ -86,7 +205,7 @@ class ConnectionBanner extends StatelessWidget {
       case RadioConnectionState.ready:
         if (lora != null && lora.region == 0) {
           color = UpTheme.warn;
-          icon = Icons.public_off;
+          icon = Icons.public_off_rounded;
           text = 'Choisis la région radio pour pouvoir émettre';
         } else {
           return const SizedBox.shrink();
@@ -94,38 +213,52 @@ class ConnectionBanner extends StatelessWidget {
       case RadioConnectionState.connecting:
       case RadioConnectionState.configuring:
         color = UpTheme.signal;
-        icon = Icons.sync;
+        icon = Icons.sync_rounded;
         text = s == RadioConnectionState.connecting ? 'Connexion à la radio…' : 'Lecture de la configuration…';
         busy = true;
       case RadioConnectionState.failed:
         color = UpTheme.danger;
-        icon = Icons.link_off;
+        icon = Icons.link_off_rounded;
         text = mesh.error ?? 'Radio déconnectée';
       case RadioConnectionState.disconnecting:
       case RadioConnectionState.disconnected:
-        color = Colors.blueGrey;
-        icon = Icons.portable_wifi_off;
+        color = const Color(0xFF5B6B7C);
+        icon = Icons.portable_wifi_off_rounded;
         text = mesh.savedRadioLabel == null ? 'Aucune radio connectée' : 'Radio déconnectée';
     }
-    return Material(
+    return Padding(
       key: const Key('connection-banner'),
-      color: color,
-      child: InkWell(
-        onTap: onOpenRadio,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
-            children: [
-              if (busy)
-                const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-              else
-                Icon(icon, color: Colors.white, size: 18),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600), maxLines: 2),
-              ),
-              const Icon(Icons.chevron_right, color: Colors.white),
-            ],
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Semantics(
+        button: true,
+        label: '$text. Ouvrir l’onglet Radio',
+        excludeSemantics: true,
+        child: Pressable(
+          onTap: onOpenRadio,
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.92),
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6))],
+            ),
+            child: Row(
+              children: [
+                if (busy)
+                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                else
+                  Icon(icon, color: Colors.white, size: 18),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(text,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white),
+              ],
+            ),
           ),
         ),
       ),

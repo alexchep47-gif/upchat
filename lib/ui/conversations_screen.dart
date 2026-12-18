@@ -3,94 +3,196 @@ import 'package:provider/provider.dart';
 
 import '../app/mesh_controller.dart';
 import '../mesh/models.dart';
+import '../mesh/state/message_status.dart';
 import 'chat_screen.dart';
+import 'design/widgets.dart';
 import 'format.dart';
+import 'theme.dart';
 
-class ConversationsScreen extends StatelessWidget {
+class ConversationsScreen extends StatefulWidget {
   const ConversationsScreen({super.key});
+
+  @override
+  State<ConversationsScreen> createState() => _ConversationsScreenState();
+}
+
+class _ConversationsScreenState extends State<ConversationsScreen> {
+  String _query = '';
 
   @override
   Widget build(BuildContext context) {
     final mesh = context.watch<MeshController>();
-    final list = mesh.conversations();
-    return Scaffold(
-      appBar: AppBar(title: const Text('Messages')),
-      body: list.isEmpty
-          ? _Empty(connected: mesh.isReady)
-          : ListView.separated(
-              itemCount: list.length,
-              separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
-              itemBuilder: (context, i) {
-                final c = list[i];
-                final direct = ConversationKey.isDirect(c.key);
-                final node = direct ? mesh.client.nodes[ConversationKey.value(c.key)] : null;
-                return ListTile(
-                  key: Key('conv-${c.key}'),
-                  leading: direct
-                      ? NodeBadge(label: node?.shortName ?? '?', seed: ConversationKey.value(c.key))
-                      : CircleAvatar(
-                          radius: 22,
-                          backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                          child: Icon(Icons.tag, color: Theme.of(context).colorScheme.onPrimaryContainer),
-                        ),
-                  title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(
-                    c.last == null
-                        ? (direct ? 'Message privé' : 'Canal partagé · aucun message')
-                        : '${c.last!.outgoing ? 'Moi : ' : ''}${c.last!.text}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      if (c.last != null) Text(clock(c.last!.time), style: Theme.of(context).textTheme.labelSmall),
-                      if (c.unread > 0) ...[
-                        const SizedBox(height: 4),
-                        Badge(label: Text('${c.unread}')),
-                      ],
-                    ],
-                  ),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => ChatScreen(conversation: c.key)),
-                  ),
-                );
-              },
+    final q = _query.trim().toLowerCase();
+    final all = mesh.conversations();
+    final list = q.isEmpty
+        ? all
+        : all.where((c) => c.title.toLowerCase().contains(q) || (c.last?.text.toLowerCase().contains(q) ?? false)).toList();
+    return UpPage(
+      title: 'Messages',
+      bottom: all.isEmpty ? null : SearchField(hint: 'Rechercher', onChanged: (v) => setState(() => _query = v)),
+      slivers: [
+        if (all.isEmpty)
+          SliverToBoxAdapter(
+            child: EmptyState(
+              icon: Icons.cell_tower_rounded,
+              title: mesh.isReady ? 'Aucun canal actif sur ta radio' : 'Discute sans réseau mobile',
+              message: mesh.isReady
+                  ? 'Ajoute un canal dans l’onglet Radio.'
+                  : 'Relie une radio LoRa dans l’onglet Radio : tes messages voyagent de radio en radio, sur plusieurs kilomètres, sans Internet.',
             ),
+          )
+        else if (list.isEmpty)
+          const SliverToBoxAdapter(
+            child: EmptyState(icon: Icons.search_rounded, title: 'Aucun résultat', message: 'Essaie un autre mot.'),
+          )
+        else
+          SliverList.builder(
+            itemCount: list.length,
+            itemBuilder: (context, i) => _ConversationTile(summary: list[i], last: i == list.length - 1),
+          ),
+      ],
     );
   }
 }
 
-class _Empty extends StatelessWidget {
-  const _Empty({required this.connected});
-  final bool connected;
+class _ConversationTile extends StatelessWidget {
+  const _ConversationTile({required this.summary, required this.last});
+  final ConversationSummary summary;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.cell_tower, size: 64, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(height: 16),
-            Text(
-              connected ? 'Aucun canal actif sur ta radio' : 'Discute sans réseau mobile',
-              style: Theme.of(context).textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              connected
-                  ? 'Ajoute un canal dans l’onglet Radio.'
-                  : 'Relie une radio LoRa dans l’onglet Radio : tes messages voyagent de radio en radio, sur plusieurs kilomètres, sans Internet.',
-              textAlign: TextAlign.center,
-            ),
-          ],
+    final mesh = context.read<MeshController>();
+    final t = UpTokens.of(context);
+    final c = summary;
+    final direct = ConversationKey.isDirect(c.key);
+    final node = direct ? mesh.client.nodes[ConversationKey.value(c.key)] : null;
+    final lastMsg = c.last;
+    final preview = lastMsg == null
+        ? (direct ? 'Message privé' : 'Canal partagé · aucun message')
+        : lastMsg.text;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: Key('conv-${c.key}'),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ChatScreen(conversation: c.key))),
+        child: Padding(
+          padding: const EdgeInsets.only(left: 12),
+          child: Row(
+            children: [
+              direct
+                  ? Avatar(label: node?.shortName ?? '?', seed: ConversationKey.value(c.key), size: 56)
+                  : Avatar(label: '', seed: c.key.hashCode, size: 56, icon: Icons.tag_rounded),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(0, 10, 14, 10),
+                  decoration: BoxDecoration(
+                    border: last ? null : Border(bottom: BorderSide(color: t.separator, width: 0.5)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          if (direct) Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: Icon(Icons.lock_rounded, size: 14, color: t.textSecondary),
+                          ),
+                          Expanded(
+                            child: Text(c.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text, letterSpacing: -0.3)),
+                          ),
+                          if (lastMsg != null) ...[
+                            if (lastMsg.outgoing) _Ticks(status: lastMsg.status),
+                            const SizedBox(width: 4),
+                            Text(listTime(lastMsg.time),
+                                style: TextStyle(fontSize: 14, color: c.unread > 0 ? UpTokens.accent : t.textSecondary)),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text.rich(
+                              TextSpan(children: [
+                                if (lastMsg != null && lastMsg.outgoing)
+                                  TextSpan(text: 'Moi : ', style: TextStyle(color: t.text)),
+                                if (lastMsg != null && !lastMsg.outgoing && !direct)
+                                  TextSpan(
+                                    text: '${mesh.client.nodes[lastMsg.from]?.shortName ?? '?'} : ',
+                                    style: TextStyle(color: t.text),
+                                  ),
+                                TextSpan(text: preview),
+                              ]),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 15, color: t.textSecondary, height: 1.3),
+                            ),
+                          ),
+                          if (c.unread > 0) Padding(
+                            padding: const EdgeInsets.only(left: 8, top: 4),
+                            child: CountPill(c.unread),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
+
+class _Ticks extends StatelessWidget {
+  const _Ticks({required this.status});
+  final MessageStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final (IconData icon, Color color) = switch (status) {
+      MessageStatus.queued => (Icons.schedule_rounded, UpTokens.of(context).textSecondary),
+      MessageStatus.failed => (Icons.error_outline_rounded, UpTokens.danger),
+      MessageStatus.relayed || MessageStatus.delivered => (Icons.done_all_rounded, UpTokens.accent),
+      _ => (Icons.done_rounded, UpTokens.accent),
+    };
+    return Icon(icon, size: 17, color: color);
+  }
+}
+
+/// Rounded search field, iOS style.
+class SearchField extends StatelessWidget {
+  const SearchField({super.key, required this.hint, required this.onChanged});
+  final String hint;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    return SizedBox(
+      height: 40,
+      child: TextField(
+        onChanged: onChanged,
+        textInputAction: TextInputAction.search,
+        style: TextStyle(fontSize: 17, color: t.text),
+        decoration: InputDecoration(
+          hintText: hint,
+          isDense: true,
+          contentPadding: EdgeInsets.zero,
+          fillColor: t.dark ? t.surfaceElevated : const Color(0x1F767680),
+          prefixIcon: Icon(Icons.search_rounded, color: t.textSecondary, size: 20),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(11), borderSide: BorderSide.none),
+        ),
+      ),
+    );
+  }
+}
+

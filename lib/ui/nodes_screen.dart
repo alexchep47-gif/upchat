@@ -3,7 +3,10 @@ import 'package:provider/provider.dart';
 
 import '../app/mesh_controller.dart';
 import '../mesh/models.dart';
+import 'conversations_screen.dart';
+import 'design/widgets.dart';
 import 'format.dart';
+import 'theme.dart';
 import 'node_detail_screen.dart';
 
 class NodesScreen extends StatefulWidget {
@@ -30,43 +33,36 @@ class _NodesScreenState extends State<NodesScreen> {
         .where((n) => n.num != mesh.myNum && n.lastHeardAt != null && now.difference(n.lastHeardAt!).inHours < 2)
         .length;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Nœuds'),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(64),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            child: TextField(
-              onChanged: (v) => setState(() => _query = v),
-              decoration: InputDecoration(
-                hintText: 'Rechercher un nœud',
-                prefixIcon: const Icon(Icons.search),
-                fillColor: Theme.of(context).colorScheme.surface,
-                isDense: true,
+    final t = UpTokens.of(context);
+    return UpPage(
+      title: 'Nœuds',
+      bottom: SearchField(hint: 'Rechercher un nœud', onChanged: (v) => setState(() => _query = v)),
+      slivers: [
+        if (nodes.isEmpty)
+          const SliverToBoxAdapter(
+            child: EmptyState(
+              icon: Icons.hub_rounded,
+              title: 'Aucun nœud entendu pour l’instant.',
+              message: 'Les radios du maillage apparaissent ici dès qu’elles se manifestent.',
+            ),
+          )
+        else ...[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(32, 8, 32, 0),
+              child: Text(
+                '$online ACTIF${online > 1 ? 'S' : ''} CES 2 DERNIÈRES HEURES · ${mesh.client.nodes.length} CONNU${mesh.client.nodes.length > 1 ? 'S' : ''}',
+                style: TextStyle(fontSize: 13, color: t.textSecondary, letterSpacing: 0.2),
               ),
             ),
           ),
-        ),
-      ),
-      body: nodes.isEmpty
-          ? const Center(child: Padding(padding: EdgeInsets.all(32), child: Text('Aucun nœud entendu pour l’instant.', textAlign: TextAlign.center)))
-          : ListView.builder(
-              itemCount: nodes.length + 1,
-              itemBuilder: (context, i) {
-                if (i == 0) {
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: Text(
-                      '$online actif${online > 1 ? 's' : ''} ces 2 dernières heures · ${mesh.client.nodes.length} connu${mesh.client.nodes.length > 1 ? 's' : ''}',
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                  );
-                }
-                final n = nodes[i - 1];
-                return _NodeTile(node: n, me: me, isMe: n.num == mesh.myNum, mesh: mesh);
-              },
+          SliverToBoxAdapter(
+            child: InsetGroup(
+              children: [for (final n in nodes) _NodeTile(node: n, me: me, isMe: n.num == mesh.myNum, mesh: mesh)],
             ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -94,25 +90,30 @@ class _NodeTile extends StatelessWidget {
       if (node.viaMqtt) parts.add('via Internet');
     }
     final battery = node.deviceMetrics?.batteryLevel;
-    return ListTile(
+    final t = UpTokens.of(context);
+    return InsetRow(
       key: Key('node-${node.num}'),
-      leading: NodeBadge(label: node.shortName, seed: node.num),
-      title: Row(
+      leading: NodeBadge(label: node.shortName, seed: node.num, size: 40),
+      title: node.longName,
+      subtitle: parts.join(' · '),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Flexible(child: Text(node.longName, maxLines: 1, overflow: TextOverflow.ellipsis)),
-          if (node.isFavorite) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.star, size: 16, color: Colors.amber)),
-        ],
-      ),
-      subtitle: Text(parts.join(' · ')),
-      trailing: battery == null
-          ? null
-          : Column(
+          if (node.isFavorite) const Padding(
+            padding: EdgeInsets.only(right: 8),
+            child: Icon(Icons.star_rounded, size: 20, color: Color(0xFFF5B82E), semanticLabel: 'favori'),
+          ),
+          if (battery != null)
+            Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(battery > 100 ? Icons.power : _batteryIcon(battery), size: 20),
-                Text(battery > 100 ? 'secteur' : '$battery %', style: Theme.of(context).textTheme.labelSmall),
+                Icon(battery > 100 ? Icons.power_rounded : _batteryIcon(battery), size: 20, color: t.textSecondary),
+                Text(battery > 100 ? 'secteur' : '$battery %', style: TextStyle(fontSize: 12, color: t.textSecondary)),
               ],
             ),
+        ],
+      ),
+      chevron: true,
       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => NodeDetailScreen(nodeNum: node.num))),
     );
   }
