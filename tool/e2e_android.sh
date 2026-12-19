@@ -7,8 +7,7 @@
 # printing UPCHAT_REOPEN. It also takes real screenshots when the test
 # prints UPCHAT_SHOT (screen or notification shade).
 #
-#   tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=… --dart-define=MESH_NODE_B=…
-#   E2E_TEST=integration_test/meshcore_e2e_test.dart tool/e2e_android.sh emulator-5554 --dart-define=MESHCORE_NODE_A=…
+#   tool/e2e_android.sh emulator-5554 --dart-define=PEER_ADDRESS=10.0.2.2:47860
 set -euo pipefail
 device="$1"
 shift
@@ -19,7 +18,7 @@ mkdir -p "$shots"
 # The test's prints come back through flutter test's output (not logcat),
 # so watch that output for its requests.
 set +e
-flutter test "${E2E_TEST:-integration_test/app_e2e_test.dart}" -d "$device" "$@" --reporter expanded 2>&1 |
+flutter test "${E2E_TEST:-integration_test/phones_e2e_test.dart}" -d "$device" "$@" --reporter expanded 2>&1 |
   while IFS= read -r line; do
     printf '%s\n' "$line"
     case "$line" in

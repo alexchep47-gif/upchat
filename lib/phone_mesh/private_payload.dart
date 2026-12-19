@@ -8,6 +8,9 @@ class NoisePayloadType {
   static const privateMessage = 0x01;
   static const readReceipt = 0x02;
   static const delivered = 0x03;
+
+  /// A voice message (FilePacket with its message id).
+  static const fileTransfer = 0x20;
 }
 
 /// A private message: TLV fields, id then text. Texts up to 255 bytes use a 1-byte length,

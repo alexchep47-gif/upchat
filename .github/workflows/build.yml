@@ -144,12 +144,13 @@ jobs:
           done
           (cd out && for f in *.apk; do sha256sum "$f" > "$f.sha256"; done)
           cat > notes.md <<NOTES
-          UpChat $NAME (build $BUILD) — messagerie hors réseau via une radio LoRa (protocole maillé ouvert compatible Meshtastic), Android 9 et plus.
+          UpChat $NAME (build $BUILD) — messagerie sans Internet entre téléphones, Android 9 et plus.
 
-          - Connexion à la radio en Bluetooth ou en Wi‑Fi
-          - Canaux chiffrés, messages privés, statut de chaque message, notifications
-          - Liste des nœuds (distance, signal, batterie, traceroute) et carte
-          - Réglages radio : nom, région/portée LoRa, canaux privés, partage et import par QR code
+          - Bluetooth, même Wi‑Fi ou point d’accès mobile : aucune radio, aucun serveur
+          - Messages vocaux (jusqu’à 15 s), publics ou privés chiffrés de bout en bout
+          - Relais chiffré : les téléphones gardent et remettent les messages privés des absents sans pouvoir les lire
+          - Carte des téléphones qui partagent leur position
+          - Notifications à la réception des messages et à chaque nouvelle version
 
           Installe \`UpChat-$NAME-$BUILD-universal.apk\` (ou la version de ton processeur, souvent arm64-v8a).
           Commit : ${GITHUB_SHA}

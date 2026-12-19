@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'tokens.dart';
 
 /// A chat background: a gradient for each appearance, with or without the
-/// faint radio pattern.
+/// faint wave pattern.
 class ChatBackground {
   const ChatBackground(this.name, {this.light, this.dark, this.pattern = true});
   final String name;

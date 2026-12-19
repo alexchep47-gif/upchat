@@ -2,7 +2,7 @@
   "id": "./",
   "name": "UpChat",
   "short_name": "UpChat",
-  "description": "Messagerie sans réseau mobile, de radio LoRa en radio.",
+  "description": "Messagerie sans Internet entre téléphones, par Bluetooth, Wi‑Fi ou point d’accès.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",

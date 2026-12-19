@@ -45,14 +45,15 @@
 <body>
   <header>
     <h1>Essayer UpChat à deux</h1>
-    <p>Deux téléphones UpChat dans la même page. Entre eux, le Bluetooth est remplacé par un canal du
-      navigateur ; tout le reste est le vrai code de l’application : chiffrement, relais, accusés de
-      réception et de lecture.</p>
+    <p>Deux téléphones UpChat dans la même page. Entre eux, le Bluetooth et le Wi‑Fi sont remplacés par un
+      canal du navigateur ; tout le reste est le vrai code de l’application : chiffrement, relais, messages
+      vocaux, accusés de réception et de lecture.</p>
     <details open>
     <summary>Comment faire</summary>
     <ol>
-      <li>Dans chaque téléphone : onglet <b>Messages</b>, puis <b>Téléphones proches</b>, puis <b>Activer</b>.</li>
-      <li>Écris dans la discussion de groupe, ou ouvre l’autre téléphone pour un message privé chiffré.</li>
+      <li>Dans chaque téléphone : touche <b>Activer</b> (ou le bandeau « UpChat est éteint » en bas).</li>
+      <li>Ouvre <b>Téléphones proches</b> pour écrire à tous, ou l’onglet <b>Proches</b> pour un message privé chiffré.
+        Le bouton micro enregistre un message vocal (15 s au plus).</li>
       <li>Coupe le réseau d’un téléphone : ses messages privés attendent, puis partent quand il revient.</li>
     </ol>
     </details>
@@ -64,12 +65,12 @@
   <main class="phones">
     <figure id="fig-a">
       <figcaption>Téléphone A</figcaption>
-      <div class="frame"><iframe id="a" title="Téléphone A" src="./?twin=a&relay=parent"></iframe></div>
+      <div class="frame"><iframe allow="microphone" id="a" title="Téléphone A" src="./?twin=a&relay=parent"></iframe></div>
       <button data-reload="a">Relancer A</button>
     </figure>
     <figure id="fig-b" class="off">
       <figcaption>Téléphone B</figcaption>
-      <div class="frame"><iframe id="b" title="Téléphone B" src="./?twin=b&relay=parent"></iframe></div>
+      <div class="frame"><iframe allow="microphone" id="b" title="Téléphone B" src="./?twin=b&relay=parent"></iframe></div>
       <button data-reload="b">Relancer B</button>
     </figure>
   </main>

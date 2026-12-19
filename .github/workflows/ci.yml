@@ -15,8 +15,6 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.47.8'
-  # Real radio firmware (Linux build), pinned for reproducible runs.
-  MESH_IMAGE: meshtastic/meshtasticd@sha256:23e92b1331a3a471eaef0c63cbca4365ca40b3111a9781cfdbe5a5114e5773d4
 
 jobs:
   checks:
@@ -33,8 +31,8 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - name: Analyse statique
         run: dart analyze --fatal-infos lib test integration_test
-      - name: Protocole + machines à états + UI
-        run: flutter test --exclude-tags live
+      - name: Mesh, chiffrement, vocaux, Wi-Fi (vrais sockets) + UI
+        run: flutter test
       - name: Pas de secret dans le dépôt
         run: |
           if git ls-files | grep -Ei '\.(jks|keystore)$|google-services\.json|key\.properties'; then
@@ -67,66 +65,8 @@ jobs:
           name: pwa-captures
           path: pwa-shots/
 
-  mesh-live:
-    name: Tests réels contre 2 radios (firmware)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-      - run: flutter pub get --enforce-lockfile
-      - name: Outil de configuration du labo
-        run: pipx install meshtastic
-      - name: Démarrer deux nœuds radio maillés
-        run: ./tool/mesh_lab.sh
-      - name: Serveur Internet (MQTT) et une radio lointaine
-        run: ./tool/bridge_lab.sh
-      - name: Tests de bout en bout (aucun mock)
-        env:
-          MESH_NODE_A: 127.0.0.1:4403
-          MESH_NODE_B: 127.0.0.1:4404
-          MESH_NODE_C: 127.0.0.1:4405
-          MQTT_BROKER: 127.0.0.1:1883
-        # One file at a time: a radio serves one API client at a time.
-        run: flutter test --tags live test/live --concurrency=1 --reporter expanded
-      - name: Journaux des radios
-        if: always()
-        run: |
-          docker logs upchat-node-a 2>&1 | tail -n 200 | grep -v 'msg=' || true
-          docker logs upchat-node-b 2>&1 | tail -n 200 | grep -v 'msg=' || true
-          docker logs upchat-node-c 2>&1 | tail -n 200 | grep -v 'msg=' || true
-          docker logs upchat-broker 2>&1 | tail -n 50 || true
-          tail -n 100 tool/meshcore_lab/build/run/*.log || true
-
-  meshcore-live:
-    name: Tests réels contre 2 radios MeshCore (firmware officiel)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-      - run: flutter pub get --enforce-lockfile
-      - name: Compiler et démarrer deux radios MeshCore (companion v1.19.0, source officielle)
-        run: MESHCORE_LAB_FRESH=1 ./tool/meshcore_lab.sh
-      - name: Tests de bout en bout (aucun mock)
-        env:
-          MESHCORE_NODE_A: 127.0.0.1:5000
-          MESHCORE_NODE_B: 127.0.0.1:5001
-        run: flutter test --tags live test/live/meshcore_live_test.dart --reporter expanded
-      - name: Journaux des radios
-        if: always()
-        run: tail -n 200 tool/meshcore_lab/build/run/*.log || true
-
   android-e2e:
-    name: App Android sur émulateur ↔ radios réelles
+    name: App Android sur émulateur ↔ autre téléphone (réseau réel)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -154,13 +94,18 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - run: pipx install meshtastic
-      - name: Démarrer deux nœuds radio maillés
-        run: ./tool/mesh_lab.sh
-      - name: Démarrer deux radios MeshCore
-        run: MESHCORE_LAB_FRESH=1 ./tool/meshcore_lab.sh
-      - name: Serveur Internet (MQTT) et une radio lointaine
-        run: ./tool/bridge_lab.sh
+      - name: Un vrai message vocal (AAC, mono, 16 kHz, 20 kb/s)
+        run: |
+          mkdir -p build
+          command -v ffmpeg || { sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; }
+          ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=440:duration=3" -ac 1 -ar 16000 -c:a aac -b:a 20k -movflags +faststart build/voice.m4a
+          ls -l build/voice.m4a
+      - name: L'autre téléphone, sur la machine de CI (même code mesh, sockets TCP réels)
+        run: |
+          UPCHAT_PEER_PORT=47860 VOICE_FILE=build/voice.m4a VOICE_MS=3000 \
+            nohup flutter test test/host/e2e_peer_test.dart --reporter expanded > build/peer.log 2>&1 &
+          for i in $(seq 1 120); do grep -q 'PAIR prêt' build/peer.log && break; sleep 2; done
+          grep 'PAIR prêt' build/peer.log
       - name: Pré-compiler l'APK de test
         run: flutter build apk --debug
       - name: Lancer l'app sur l'émulateur Android 11
@@ -171,10 +116,12 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            ./tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_B=10.0.2.2:4404
-            E2E_TEST=integration_test/meshcore_e2e_test.dart ./tool/e2e_android.sh emulator-5554 --dart-define=MESHCORE_NODE_A=10.0.2.2:5000 --dart-define=MESHCORE_NODE_B=10.0.2.2:5001
-            E2E_TEST=integration_test/bridge_e2e_test.dart ./tool/e2e_android.sh emulator-5554 --dart-define=MESH_NODE_A=10.0.2.2:4403 --dart-define=MESH_NODE_C=10.0.2.2:4405 --dart-define=MQTT_BROKER=10.0.2.2:1883
+          script: ./tool/e2e_android.sh emulator-5554 --dart-define=PEER_ADDRESS=10.0.2.2:47860 --dart-define=VOICE_MS=3000 --dart-define=VOICE_B64=$(base64 -w0 build/voice.m4a)
+      - name: L'autre téléphone a tout reçu
+        run: |
+          for i in $(seq 1 30); do grep -q 'PAIR fin' build/peer.log && break; sleep 2; done
+          cat build/peer.log | grep -E 'PAIR|passed|failed|\[E\]'
+          grep -q 'All tests passed' build/peer.log
       - name: Captures Android
         if: always()
         uses: actions/upload-artifact@v4
@@ -182,19 +129,6 @@ jobs:
           name: captures-android
           path: build/android-shots/*.png
           if-no-files-found: ignore
-      - name: Captures Android (texte, pour les récupérer sans navigateur)
+      - name: Journal de l'autre téléphone
         if: always()
-        run: |
-          for f in build/android-shots/*.png; do
-            [ -f "$f" ] || continue
-            n=$(basename "$f" .png)
-            base64 -w 3000 "$f" | sed "s/^/SHOTB64 $n /"
-          done
-      - name: Journaux des radios
-        if: always()
-        run: |
-          docker logs upchat-node-a 2>&1 | tail -n 200 | grep -v 'msg=' || true
-          docker logs upchat-node-b 2>&1 | tail -n 200 | grep -v 'msg=' || true
-          docker logs upchat-node-c 2>&1 | tail -n 200 | grep -v 'msg=' || true
-          docker logs upchat-broker 2>&1 | tail -n 50 || true
-          tail -n 100 tool/meshcore_lab/build/run/*.log || true
+        run: tail -n 100 build/peer.log || true

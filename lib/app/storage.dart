@@ -4,13 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
-import '../mesh/models.dart';
-import '../mesh/proto/messages.dart';
+import '../phone_mesh/phone_mesh.dart' show AudioStore;
 
 /// Local, encrypted persistence. The AES key lives in the Android
-/// Keystore-backed secure storage; message content never leaves the phone
-/// except over the radio.
-class LocalStore {
+/// Keystore-backed secure storage; nothing leaves the phone except to the
+/// phones around.
+class LocalStore implements AudioStore {
   LocalStore._();
   static final LocalStore instance = LocalStore._();
 
@@ -30,10 +29,7 @@ class LocalStore {
       : Hive.openBox<dynamic>('$namespace$name', encryptionCipher: _cipher);
   late HiveAesCipher _cipher;
   Box<dynamic>? _settings;
-  Box<dynamic>? _messages;
-  Box<dynamic>? _nodes;
-  Box<dynamic>? _waypoints;
-  int _radioNum = 0;
+  Box<dynamic>? _voice;
 
   /// True once the storage is open.
   bool get isOpen => _settings != null;
@@ -41,7 +37,7 @@ class LocalStore {
   Future<void> init() async {
     if (memoryOnly) {
       _cipher = HiveAesCipher(List<int>.filled(32, 7));
-      _settings = await _open('settings');
+      await _openAll();
       return;
     }
     await Hive.initFlutter('upchat');
@@ -52,7 +48,12 @@ class LocalStore {
       await secure.write(key: _keyName, value: encoded);
     }
     _cipher = HiveAesCipher(base64Decode(encoded));
+    await _openAll();
+  }
+
+  Future<void> _openAll() async {
     _settings = await _open('settings');
+    _voice = await _open('voice');
   }
 
   /// Same storage in a plain folder with a fixed key, for tests on a computer
@@ -61,7 +62,7 @@ class LocalStore {
   Future<void> initForTest(String directory) async {
     Hive.init(directory);
     _cipher = HiveAesCipher(List<int>.filled(32, 7));
-    _settings = await _open('settings');
+    await _openAll();
   }
 
   // ---- settings ----------------------------------------------------------
@@ -72,109 +73,33 @@ class LocalStore {
     value == null ? await box.delete(key) : await box.put(key, value);
   }
 
-  // ---- per-radio data ----------------------------------------------------
-  /// Opens the history of the radio [myNodeNum]. Each radio keeps its own
-  /// messages and node list.
-  Future<void> openRadio(int myNodeNum) async {
-    if (_radioNum == myNodeNum && _messages != null) return;
-    // Detach first: writes that arrive during the switch are dropped, not
-    // sent to a box being closed.
-    final old = [_messages, _nodes, _waypoints];
-    _messages = _nodes = _waypoints = null;
-    for (final box in old) {
-      await box?.close();
-    }
-    final suffix = myNodeNum.toRadixString(16);
-    _messages = await _open('msgs_$suffix');
-    _nodes = await _open('nodes_$suffix');
-    _waypoints = await _open('wps_$suffix');
-    _radioNum = myNodeNum;
+  // ---- voice messages (the sound, by message id) --------------------------
+  @override
+  Future<void> put(String id, Uint8List bytes) async => _voice?.put(id, bytes);
+
+  @override
+  Future<Uint8List?> get(String id) async {
+    final v = _voice?.get(id);
+    if (v is Uint8List) return v;
+    if (v is List) return Uint8List.fromList(v.cast<int>());
+    return null;
   }
 
-  bool get radioOpen => _messages != null;
-
-  /// Node number of the radio whose history is open, if any.
-  int? get openRadioNum => _messages != null ? _radioNum : null;
-
-  List<MeshMessage> loadMessages() {
-    final box = _messages;
-    if (box == null) return [];
-    final out = <MeshMessage>[];
-    for (final v in box.values) {
-      try {
-        out.add(MeshMessage.fromJson(v as Map));
-      } catch (_) {
-        // Skip a corrupted entry instead of losing the whole history.
-      }
-    }
-    out.sort((a, b) => a.time.compareTo(b.time));
-    return out;
-  }
-
-  Future<void> saveMessage(MeshMessage m) async => _messages?.put(m.key, m.toJson());
-
-  Future<void> deleteConversation(String key, int myNum) async {
-    final box = _messages;
+  /// Keeps only the sounds of [keep] (messages still in the history).
+  Future<void> pruneVoice(Set<String> keep) async {
+    final box = _voice;
     if (box == null) return;
-    final doomed = <dynamic>[];
-    for (final k in box.keys) {
-      try {
-        final m = MeshMessage.fromJson(box.get(k) as Map);
-        if (m.conversation(myNum) == key) doomed.add(k);
-      } catch (_) {}
-    }
-    await box.deleteAll(doomed);
+    final doomed = [for (final k in box.keys) if (!keep.contains(k)) k];
+    if (doomed.isNotEmpty) await box.deleteAll(doomed);
   }
 
-  List<MeshNode> loadNodes() {
-    final box = _nodes;
-    if (box == null) return [];
-    return [
-      for (final v in box.values)
-        if (v is Map) MeshNode.fromJson(v),
-    ];
-  }
-
-  Future<void> saveNodes(Iterable<MeshNode> nodes) async {
-    final box = _nodes;
-    if (box == null) return;
-    await box.putAll({for (final n in nodes) n.num.toString(): n.toJson()});
-  }
-
-  Future<void> deleteNode(int num) async => _nodes?.delete(num.toString());
-
-  /// Shared map points with who made them (radios do not keep them).
-  List<(Waypoint, int)> loadWaypoints() {
-    final box = _waypoints;
-    if (box == null) return [];
-    final out = <(Waypoint, int)>[];
-    for (final v in box.values) {
-      if (v is! Map) continue;
-      try {
-        out.add((Waypoint.fromJson(v['wp'] as Map), (v['by'] as int?) ?? 0));
-      } catch (_) {}
-    }
-    return out;
-  }
-
-  Future<void> saveWaypoint(Waypoint w, int author) async =>
-      _waypoints?.put(w.id.toString(), {'wp': w.toJson(), 'by': author});
-
-  Future<void> deleteWaypoint(int id) async => _waypoints?.delete(id.toString());
-
-  /// Erases every message and node of every radio (Réglages → Effacer).
+  /// Erases everything on this phone (Réglages → Effacer).
   Future<void> wipeAll() async {
-    await _messages?.close();
-    await _nodes?.close();
-    await _waypoints?.close();
-    _messages = null;
-    _nodes = null;
-    _waypoints = null;
-    _radioNum = 0;
     await _settings?.clear();
+    await _voice?.clear();
     if (memoryOnly) return;
     await Hive.deleteFromDisk();
     await Hive.initFlutter('upchat');
-    _settings = await _open('settings');
+    await _openAll();
   }
 }

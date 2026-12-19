@@ -467,3 +467,83 @@ class EmptyState extends StatelessWidget {
     );
   }
 }
+
+/// iOS-style segmented control.
+class Segmented extends StatelessWidget {
+  const Segmented({super.key, required this.index, required this.onChanged, required this.segments});
+  final int index;
+  final ValueChanged<int> onChanged;
+  final List<(Key, IconData, String)> segments;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: t.dark ? t.surfaceElevated : const Color(0x1F767680),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final w = c.maxWidth / segments.length;
+          return Stack(
+            children: [
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 300),
+                curve: UpTokens.ease,
+                left: w * index,
+                width: w,
+                top: 0,
+                bottom: 0,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: t.dark ? const Color(0xFF3A4A5C) : Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    boxShadow: [
+                      BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 6, offset: const Offset(0, 2)),
+                    ],
+                  ),
+                ),
+              ),
+              Positioned.fill(
+                child: Row(
+                  children: [
+                    for (var i = 0; i < segments.length; i++)
+                      Expanded(
+                        child: Semantics(
+                          selected: i == index,
+                          button: true,
+                          child: GestureDetector(
+                            key: segments[i].$1,
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => onChanged(i),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(segments[i].$2, size: 17, color: t.text),
+                                const SizedBox(width: 6),
+                                Text(
+                                  segments[i].$3,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: t.text,
+                                    fontWeight: i == index ? FontWeight.w600 : FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}

@@ -1,0 +1,162 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:upchat/app/voice.dart';
+import 'package:upchat/main.dart' as app;
+import 'package:upchat/phone_mesh/phone_mesh_controller.dart';
+
+/// Drives the real Android app in the emulator against another phone that
+/// runs on the CI machine (test/host/e2e_peer_test.dart), over a real
+/// network link: the app is given the other phone's address, as a user
+/// does when a network blocks the automatic discovery.
+///
+///   flutter test integration_test/phones_e2e_test.dart -d emulator-5554 \
+///     --dart-define=PEER_ADDRESS=10.0.2.2:47860 --dart-define=VOICE_B64=… --dart-define=VOICE_MS=3000
+const peerAddress = String.fromEnvironment('PEER_ADDRESS');
+const voiceB64 = String.fromEnvironment('VOICE_B64');
+const voiceMs = int.fromEnvironment('VOICE_MS', defaultValue: 3000);
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  Future<void> until(WidgetTester tester, bool Function() ok, String what, {Duration timeout = const Duration(seconds: 90)}) async {
+    final end = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(end)) {
+      await tester.pump();
+      if (ok()) return;
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    final texts = find
+        .byType(Text)
+        .evaluate()
+        .map((e) => (e.widget as Text).data)
+        .whereType<String>()
+        .where((t) => t.trim().isNotEmpty)
+        .take(40)
+        .join(' | ');
+    throw TimeoutException('Pas à temps : $what — à l’écran : $texts');
+  }
+
+  Future<void> shot(WidgetTester tester, String name, {bool shade = false}) async {
+    await settle(tester);
+    // tool/e2e_android.sh takes the real screenshot.
+    debugPrint('UPCHAT_SHOT ${shade ? 'shade' : 'screen'} $name');
+    await Future<void>.delayed(Duration(seconds: shade ? 5 : 2));
+    await settle(tester);
+  }
+
+  Future<void> tapKey(WidgetTester tester, Key key) async {
+    await tester.ensureVisible(find.byKey(key));
+    await settle(tester);
+    await tester.tap(find.byKey(key));
+    await settle(tester);
+  }
+
+  testWidgets('deux téléphones sur un réseau : texte, vocal, privé chiffré, notifications', (tester) async {
+    expect(peerAddress, isNotEmpty, reason: 'PEER_ADDRESS manquant');
+    final tag = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
+
+    await app.main();
+    await settle(tester);
+    final p = PhoneMeshController.instance!;
+    expect(find.byKey(const Key('off-banner')), findsOneWidget);
+
+    // 1. Settings: no Bluetooth on the emulator, the other phone by address.
+    await tester.tap(find.byKey(const Key('tab-settings')));
+    await settle(tester);
+    if (PhoneMeshController.hasBluetooth && p.useBluetooth) {
+      await tester.tap(find.descendant(of: find.byKey(const Key('way-bluetooth')), matching: find.byType(Switch)));
+      await until(tester, () => !p.useBluetooth, 'Bluetooth désactivé');
+    }
+    await tapKey(tester, const Key('address-add'));
+    await tester.enterText(find.byKey(const Key('address-input')), peerAddress);
+    await tester.tap(find.byKey(const Key('address-save')));
+    await settle(tester);
+    expect(p.addresses, contains(peerAddress));
+
+    // 2. Switch UpChat on, the other phone shows up.
+    await tester.scrollUntilVisible(find.byKey(const Key('phone-mesh-switch')), -300);
+    await tester.tap(find.byKey(const Key('phone-mesh-switch')));
+    await until(tester, () => p.running, 'UpChat actif');
+    await until(tester, () => p.peers.isNotEmpty, 'l’autre téléphone trouvé', timeout: const Duration(minutes: 2));
+    final bruno = p.peers.first;
+    expect(bruno.nickname, 'Bruno');
+    expect(bruno.via, 'lan');
+    await shot(tester, 'e2e-1-reglages');
+
+    await tester.tap(find.byKey(const Key('tab-peers')));
+    await settle(tester);
+    expect(find.byKey(Key('phone-peer-${bruno.id}')), findsOneWidget);
+    expect(find.textContaining('Wi‑Fi'), findsWidgets);
+    await shot(tester, 'e2e-2-proches');
+
+    // 3. His voice message arrives while the room is closed: a notification.
+    await tester.tap(find.byKey(const Key('tab-messages')));
+    await until(tester, () => p.messages.any((m) => m.voice != null), 'vocal de Bruno reçu');
+    await until(tester, () => p.messages.any((m) => m.text == 'Voici un message vocal de Bruno'), 'texte de Bruno');
+    expect(p.unread, greaterThanOrEqualTo(2));
+    await shot(tester, 'e2e-3-notification', shade: true);
+
+    // 4. The public room: play his voice message, write to him.
+    await tester.tap(find.byKey(const Key('conv-phones')));
+    await settle(tester);
+    final voice = p.messages.firstWhere((m) => m.voice != null);
+    expect(voice.voice!.durationMs, voiceMs);
+    final sound = await p.sound(voice.id);
+    expect(sound, isNotNull);
+    expect(sound!.length, voice.voice!.size);
+    await tester.tap(find.byKey(Key('phone-play-${voice.id}')));
+    await until(tester, () => VoicePlayer.instance.playing == voice.id || VoicePlayer.instance.error != null, 'lecture lancée',
+        timeout: const Duration(seconds: 10));
+    expect(VoicePlayer.instance.error, isNull, reason: 'le son reçu doit se lire');
+    await until(tester, () => VoicePlayer.instance.position > Duration.zero || VoicePlayer.instance.playing == null, 'son en cours',
+        timeout: const Duration(seconds: 10));
+    await shot(tester, 'e2e-4-salon-vocal');
+
+    await tester.enterText(find.byKey(const Key('phone-input')), 'ping $tag');
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('phone-send')));
+    await until(tester, () => find.text('Bien reçu : ping $tag').evaluate().isNotEmpty, 'réponse de Bruno');
+
+    // 5. A voice message from this phone (a real AAC recording made on the
+    //    CI machine: the emulator has no microphone).
+    if (voiceB64.isNotEmpty) {
+      final bytes = base64Decode(voiceB64);
+      await p.sendVoice(Recording(bytes, 'audio/mp4', voiceMs));
+      await until(tester, () => find.text('Vocal reçu : ${bytes.length} octets, audio/mp4').evaluate().isNotEmpty,
+          'Bruno a reçu mon vocal');
+    }
+    await shot(tester, 'e2e-5-salon');
+
+    // 6. Private, end-to-end encrypted.
+    Navigator.of(tester.element(find.byKey(const Key('phone-messages')))).pop();
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('tab-peers')));
+    await settle(tester);
+    await tester.tap(find.byKey(Key('phone-peer-${bruno.id}')));
+    await settle(tester);
+    await tester.enterText(find.byKey(const Key('phone-input')), 'secret $tag');
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('phone-send')));
+    await until(tester, () => find.text('Privé reçu : secret $tag').evaluate().isNotEmpty, 'réponse privée de Bruno');
+    expect(p.hasSession(bruno.id), isTrue);
+    await shot(tester, 'e2e-6-prive');
+
+    // 7. Update notification.
+    await p.notifier?.showUpdate('99.0.0');
+    await shot(tester, 'e2e-7-mise-a-jour', shade: true);
+
+    await p.send('fin');
+    await Future<void>.delayed(const Duration(seconds: 3));
+    await p.stop();
+  });
+}

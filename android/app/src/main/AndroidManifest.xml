@@ -1,10 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
-    <!-- Bluetooth Low Energy : trouver et piloter la radio LoRa (Android 12+). -->
+    <!-- Bluetooth Low Energy : trouver les téléphones proches et s'y relier (Android 12+). -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Téléphone à téléphone : s'annoncer aux autres téléphones (Android 12+). -->
@@ -13,21 +13,21 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
 
-    <!-- Position du téléphone : carte et position fixe de la radio, demandée à l'usage. -->
+    <!-- Position du téléphone : carte, et partage de position si on le choisit. Demandée à l'usage. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
-    <!-- Scanner le QR code d'un canal. -->
-    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Messages vocaux : enregistrés seulement pendant l'appui sur le micro. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Radio en Wi-Fi/Ethernet (TCP) et fonds de carte OpenStreetMap. -->
+    <!-- Téléphones sur le même Wi-Fi ou point d'accès (réseau local), fonds de carte, mises à jour. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Trouver la radio sur le Wi-Fi : état du réseau et annonces mDNS. -->
+    <!-- Se trouver entre téléphones sur le même réseau : annonces en diffusion locale. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Rester relié à la radio quand l’application est fermée (service au premier plan). -->
+    <!-- Rester joignable par les téléphones proches quand l’application est fermée (service au premier plan). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- Demander, si l’utilisateur le veut, à ne pas être freiné par l’économie de batterie. -->
@@ -61,7 +61,7 @@
         </activity>
 
         <service
-            android:name=".RadioService"
+            android:name=".MeshService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 

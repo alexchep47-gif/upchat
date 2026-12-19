@@ -1,7 +1,7 @@
 name: upchat
-description: UpChat — messagerie hors réseau sur radio LoRa maillée (Android).
+description: UpChat — messagerie sans Internet entre téléphones (Bluetooth, Wi-Fi, point d'accès).
 publish_to: 'none'
-version: 2.10.0+31
+version: 3.0.0+32
 
 environment:
   sdk: '>=3.10.0 <4.0.0'
@@ -16,20 +16,19 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   path_provider: ^2.1.4
 
-  flutter_blue_plus: ^2.3.15
   permission_handler: ^13.1.1
   geolocator: ^14.2.0
 
   flutter_map: ^8.1.1
   latlong2: ^0.10.1
-  qr_flutter: ^4.1.0
-  mobile_scanner: ^7.5.0
   flutter_local_notifications: ^23.2.0
   crypto: ^3.0.8
   share_plus: ^13.3.1
   cryptography: ^2.9.0
-  mqtt_client: ^10.14.0
   typed_data: ^1.4.0
+  record: ^7.2.0
+  audioplayers: ^6.8.1
+  web: ^1.1.0
 
 dev_dependencies:
   flutter_test:

@@ -1,20 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../app/mesh_controller.dart';
-import '../meshcore/meshcore_controller.dart';
-import '../mesh/proto/messages.dart';
-import '../mesh/state/connection_machine.dart';
+import '../app/notifications.dart';
+import '../app/update_service.dart';
+import '../phone_mesh/phone_mesh_controller.dart';
+import 'activate.dart';
 import 'conversations_screen.dart';
 import 'design/glass.dart';
 import 'design/widgets.dart';
 import 'map_screen.dart';
-import 'nodes_screen.dart';
-import 'radio_screen.dart';
+import 'peers_screen.dart';
+import 'phone_chat_screen.dart';
+import 'settings_screen.dart';
 import 'theme.dart';
+import 'update_row.dart';
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key});
+  const HomeShell({super.key, this.notifier});
+
+  /// Opens what a tapped notification is about.
+  final MessageNotifier? notifier;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -25,21 +30,40 @@ class _HomeShellState extends State<HomeShell> {
   static const _barHeight = 64.0;
 
   @override
-  Widget build(BuildContext context) {
-    final mesh = context.watch<MeshController>();
-    final mc = MeshCoreController.instance;
-    if (mc != null) {
-      return ListenableBuilder(listenable: mc, builder: (context, _) => _shell(context, mesh, mc));
-    }
-    return _shell(context, mesh, null);
+  void initState() {
+    super.initState();
+    widget.notifier?.onOpen = _open;
   }
 
-  Widget _shell(BuildContext context, MeshController mesh, MeshCoreController? mc) {
+  /// A notification was tapped: a new version, the public room or a
+  /// private conversation.
+  void _open(String payload) {
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    nav.popUntil((r) => r.isFirst);
+    if (payload == MessageNotifier.updatePayload) {
+      setState(() => _tab = 3);
+      final info = latestRelease.value;
+      if (info != null && info.isNewer) showUpdateSheet(context, info);
+      return;
+    }
+    const prefix = PhoneMeshController.conversation;
+    if (!payload.startsWith(prefix)) return;
+    final phones = context.read<PhoneMeshController>();
+    setState(() => _tab = 0);
+    final peer = payload.length > prefix.length + 1 ? payload.substring(prefix.length + 1) : null;
+    openPhoneChat(nav, phones, peer: peer);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final phones = context.watch<PhoneMeshController>();
     final mq = MediaQuery.of(context);
     final bottomInset = mq.padding.bottom;
+    final banner = !phones.running;
     // Pages scroll under the floating bar: give them room at the bottom.
-    final pageInsets = mq.padding.copyWith(bottom: bottomInset + _barHeight + 20 + (_bannerVisible(mesh) ? 52 : 0));
-    final pages = const [ConversationsScreen(), NodesScreen(), MapScreen(), RadioScreen()];
+    final pageInsets = mq.padding.copyWith(bottom: bottomInset + _barHeight + 20 + (banner ? 52 : 0));
+    const pages = [ConversationsScreen(), PeersScreen(), MapScreen(), SettingsScreen()];
     return Scaffold(
       extendBody: true,
       body: Stack(
@@ -55,12 +79,16 @@ class _HomeShellState extends State<HomeShell> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ConnectionBanner(onOpenRadio: () => setState(() => _tab = 3)),
-                _TabBar(
-                  index: _tab,
-                  unread: mesh.totalUnread + (mc?.totalUnread ?? 0),
-                  onSelect: (i) => setState(() => _tab = i),
-                  height: _barHeight,
+                if (banner) const OffBanner(),
+                ValueListenableBuilder<UpdateInfo?>(
+                  valueListenable: latestRelease,
+                  builder: (context, info, _) => _TabBar(
+                    index: _tab,
+                    unread: phones.unread,
+                    update: info != null && info.isNewer,
+                    onSelect: (i) => setState(() => _tab = i),
+                    height: _barHeight,
+                  ),
                 ),
               ],
             ),
@@ -68,13 +96,6 @@ class _HomeShellState extends State<HomeShell> {
         ],
       ),
     );
-  }
-
-  static bool _bannerVisible(MeshController mesh) {
-    if (meshCoreOnly(mesh)) return false;
-    if (mesh.state != RadioConnectionState.ready) return true;
-    final lora = mesh.client.configs[ConfigSection.lora]?.lora;
-    return lora != null && lora.region == 0;
   }
 }
 
@@ -88,17 +109,18 @@ class _TabItem {
 
 /// Floating frosted tab bar with a sliding highlight under the active tab.
 class _TabBar extends StatelessWidget {
-  const _TabBar({required this.index, required this.unread, required this.onSelect, required this.height});
+  const _TabBar({required this.index, required this.unread, required this.update, required this.onSelect, required this.height});
   final int index;
   final int unread;
+  final bool update;
   final ValueChanged<int> onSelect;
   final double height;
 
   static const _items = [
     _TabItem('tab-messages', Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Messages'),
-    _TabItem('tab-nodes', Icons.hub_outlined, Icons.hub_rounded, 'Nœuds'),
+    _TabItem('tab-peers', Icons.people_alt_outlined, Icons.people_alt_rounded, 'Proches'),
     _TabItem('tab-map', Icons.map_outlined, Icons.map_rounded, 'Carte'),
-    _TabItem('tab-radio', Icons.settings_input_antenna_rounded, Icons.settings_input_antenna_rounded, 'Radio'),
+    _TabItem('tab-settings', Icons.settings_outlined, Icons.settings_rounded, 'Réglages'),
   ];
 
   @override
@@ -138,7 +160,7 @@ class _TabBar extends StatelessWidget {
                         child: _TabButton(
                           item: _items[i],
                           selected: i == index,
-                          badge: i == 0 ? unread : 0,
+                          badge: i == 0 ? unread : (i == 3 && update ? 1 : 0),
                           onTap: () => onSelect(i),
                         ),
                       ),
@@ -196,61 +218,29 @@ class _TabButton extends StatelessWidget {
   }
 }
 
-/// Radio link state as a small capsule above the tab bar, always visible
-/// while something needs attention, never blocking.
-/// Only a MeshCore radio is connected: no banner about the other radio.
-bool meshCoreOnly(MeshController mesh) =>
-    (MeshCoreController.instance?.connected ?? false) &&
-    (mesh.state == RadioConnectionState.disconnected || mesh.state == RadioConnectionState.disconnecting);
-
-class ConnectionBanner extends StatelessWidget {
-  const ConnectionBanner({super.key, required this.onOpenRadio});
-  final VoidCallback onOpenRadio;
+/// Small capsule above the tab bar while UpChat is off: tap to switch on.
+class OffBanner extends StatelessWidget {
+  const OffBanner({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final mesh = context.watch<MeshController>();
-    if (meshCoreOnly(mesh)) return const SizedBox.shrink();
-    final s = mesh.state;
-    final lora = mesh.client.configs[ConfigSection.lora]?.lora;
-    late final Color color;
-    late final String text;
-    late final IconData icon;
-    var busy = false;
-    switch (s) {
-      case RadioConnectionState.ready:
-        if (lora != null && lora.region == 0) {
-          color = UpTheme.warn;
-          icon = Icons.public_off_rounded;
-          text = 'Choisis la région radio pour pouvoir émettre';
-        } else {
-          return const SizedBox.shrink();
-        }
-      case RadioConnectionState.connecting:
-      case RadioConnectionState.configuring:
-        color = UpTheme.signal;
-        icon = Icons.sync_rounded;
-        text = s == RadioConnectionState.connecting ? 'Connexion à la radio…' : 'Lecture de la configuration…';
-        busy = true;
-      case RadioConnectionState.failed:
-        color = UpTheme.danger;
-        icon = Icons.link_off_rounded;
-        text = mesh.error ?? 'Radio déconnectée';
-      case RadioConnectionState.disconnecting:
-      case RadioConnectionState.disconnected:
-        color = const Color(0xFF5B6B7C);
-        icon = Icons.portable_wifi_off_rounded;
-        text = mesh.savedRadioLabel == null ? 'Aucune radio connectée' : 'Radio déconnectée';
-    }
+    final p = context.watch<PhoneMeshController>();
+    final busy = p.starting;
+    final color = p.error != null ? UpTheme.danger : const Color(0xFF5B6B7C);
+    final text = busy
+        ? 'Activation…'
+        : p.error != null
+            ? p.error!
+            : 'UpChat est éteint · toucher pour activer';
     return Padding(
-      key: const Key('connection-banner'),
+      key: const Key('off-banner'),
       padding: const EdgeInsets.only(bottom: 8),
       child: Semantics(
         button: true,
-        label: '$text. Ouvrir l’onglet Radio',
+        label: text,
         excludeSemantics: true,
         child: Pressable(
-          onTap: onOpenRadio,
+          onTap: busy ? null : () => activatePhones(context, p),
           child: Container(
             height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -264,7 +254,7 @@ class ConnectionBanner extends StatelessWidget {
                 if (busy)
                   const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 else
-                  Icon(icon, color: Colors.white, size: 18),
+                  const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 18),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(text,
@@ -272,7 +262,6 @@ class ConnectionBanner extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis),
                 ),
-                const Icon(Icons.chevron_right_rounded, color: Colors.white),
               ],
             ),
           ),

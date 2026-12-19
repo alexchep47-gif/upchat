@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-/// A packet of UpChat's phone mesh (phone to phone over Bluetooth, no radio).
+/// A packet of UpChat's phone mesh (phone to phone over Bluetooth or Wi-Fi).
 ///
 /// Header (14 bytes, big-endian): version, type, ttl, timestamp (u64 ms),
 /// flags, payload length (u16); then sender id (8), recipient id (8, if
@@ -13,6 +13,16 @@ class PacketType {
   static const noiseHandshake = 0x10;
   static const noiseEncrypted = 0x11;
   static const fragment = 0x20;
+
+  /// A file for everyone (voice message), signed.
+  static const fileTransfer = 0x22;
+
+  /// A private payload sealed for a phone that may be out of reach (see
+  /// Sealed): carried and handed over later by the phones in between.
+  static const sealed = 0x40;
+
+  /// Where a phone is, shared by choice with the phones around.
+  static const location = 0x41;
 }
 
 class PacketFlags {

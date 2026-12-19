@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -11,11 +10,10 @@ import 'package:permission_handler/permission_handler.dart';
 /// needs them, with the reason in one sentence and another way forward if
 /// they say no.
 class Permissions {
-  /// Bluetooth scan + connect (Android 12+), or location on Android ≤ 11
-  /// where the system requires it to find Bluetooth devices.
-  ///
-  /// With [phones], also to be found by other phones (phone-to-phone chat).
-  static Future<bool> bluetooth(BuildContext context, {bool phones = false}) async {
+  /// Bluetooth scan, connect and advertise (Android 12+), or location on
+  /// Android ≤ 11 where the system requires it to find Bluetooth devices:
+  /// to find the phones around and be found by them.
+  static Future<bool> bluetooth(BuildContext context, {bool phones = true}) async {
     if (kIsWeb || !Platform.isAndroid) return true;
     final perms = <Permission>[
       Permission.bluetoothScan,
@@ -35,15 +33,11 @@ class Permissions {
     final go = await _explain(
       context,
       icon: Icons.bluetooth_searching,
-      title: phones ? 'Discuter avec les téléphones proches' : 'Trouver ta radio en Bluetooth',
+      title: 'Discuter avec les téléphones proches',
       reason: legacy
           ? 'Android demande la localisation pour trouver les appareils Bluetooth proches. UpChat ne l’enregistre pas.'
-          : phones
-              ? 'UpChat utilise le Bluetooth pour trouver les téléphones proches et se faire trouver par eux.'
-              : 'UpChat a besoin du Bluetooth pour trouver ta radio et lui parler.',
-      alternative: phones
-          ? 'Sans Bluetooth, tu peux discuter à travers une radio.'
-          : 'Sans Bluetooth, tu peux relier une radio par Wi‑Fi.',
+          : 'UpChat utilise le Bluetooth pour trouver les téléphones proches et se faire trouver par eux.',
+      alternative: 'Sans Bluetooth, UpChat marche quand même avec les téléphones sur le même Wi‑Fi ou le même point d’accès.',
     );
     if (!go) return false;
     final result = await perms.request();
@@ -52,7 +46,7 @@ class Permissions {
       return _ready(context, legacy);
     }
     if (context.mounted && result.values.any((s) => s.isPermanentlyDenied)) {
-      await _blocked(context, 'Bluetooth', 'Sans Bluetooth, utilise l’onglet Wi‑Fi pour te connecter.');
+      await _blocked(context, 'Bluetooth', 'Sans Bluetooth, UpChat marche avec les téléphones sur le même Wi‑Fi ou point d’accès.');
     }
     return false;
   }
@@ -83,21 +77,22 @@ class Permissions {
     return s.isGranted;
   }
 
-  static Future<bool> camera(BuildContext context) async {
-    if (await Permission.camera.isGranted) return true;
+  /// The microphone, for voice messages: asked the first time one is
+  /// recorded.
+  static Future<bool> microphone(BuildContext context) async {
+    if (kIsWeb) return true;
+    if (await Permission.microphone.isGranted) return true;
     if (!context.mounted) return false;
     final go = await _explain(
       context,
-      icon: Icons.qr_code_scanner,
-      title: 'Scanner un QR code',
-      reason: 'La caméra sert uniquement à lire le QR code d’un canal.',
-      alternative: 'Sans caméra, colle le lien du canal à la place.',
+      icon: Icons.mic_rounded,
+      title: 'Envoyer des messages vocaux',
+      reason: 'Le micro sert seulement pendant que tu enregistres un message vocal.',
+      alternative: 'Sans micro, tu peux toujours écrire.',
     );
     if (!go) return false;
-    final s = await Permission.camera.request();
-    if (s.isPermanentlyDenied && context.mounted) {
-      await _blocked(context, 'Caméra', 'Sans caméra, colle le lien du canal à la place.');
-    }
+    final s = await Permission.microphone.request();
+    if (s.isPermanentlyDenied && context.mounted) await _blocked(context, 'Micro', 'Sans micro, tu peux toujours écrire.');
     return s.isGranted;
   }
 
@@ -124,29 +119,25 @@ class Permissions {
       title: 'Active la localisation',
       reason: 'Sur cette version d’Android, la recherche Bluetooth ne trouve aucun appareil tant que la '
           'localisation du téléphone est coupée. UpChat n’enregistre pas ta position.',
-      alternative: 'Tu peux aussi relier une radio par Wi‑Fi.',
+      alternative: 'Sans cela, UpChat marche avec les téléphones sur le même Wi‑Fi ou point d’accès.',
     );
     if (open) await Geolocator.openLocationSettings();
     return await Permission.locationWhenInUse.serviceStatus.isEnabled;
   }
 
   static Future<bool> _adapterOn(BuildContext context) async {
-    final state = await FlutterBluePlus.adapterState.first;
-    if (state == BluetoothAdapterState.on) return true;
-    try {
-      await FlutterBluePlus.turnOn();
-      final on = await FlutterBluePlus.adapterState
-          .firstWhere((s) => s == BluetoothAdapterState.on)
-          .timeout(const Duration(seconds: 15));
-      return on == BluetoothAdapterState.on;
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Active le Bluetooth pour chercher ta radio.')),
-        );
-      }
-      return false;
+    if (await _platform.invokeMethod<bool>('bluetoothOn').catchError((_) => true) ?? true) return true;
+    await _platform.invokeMethod<void>('askBluetoothOn').catchError((_) {});
+    for (var i = 0; i < 30; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (await _platform.invokeMethod<bool>('bluetoothOn').catchError((_) => true) ?? true) return true;
     }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bluetooth coupé : seuls les téléphones sur le même Wi‑Fi te verront.')),
+      );
+    }
+    return false;
   }
 
   static Future<bool> _explain(

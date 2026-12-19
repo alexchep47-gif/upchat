@@ -6,8 +6,8 @@ import io.flutter.embedding.engine.FlutterEngineCache
 
 /**
  * One Flutter engine for the whole process, not one per window: when the user
- * closes the app while a radio is connected, the window goes away but the app
- * (connection, history, notifications) keeps running in [RadioService].
+ * closes the app while UpChat is on, the window goes away but the app
+ * (links to the phones around, history, notifications) keeps running in [MeshService].
  * Reopening shows the same running app.
  */
 object UpChatEngine {

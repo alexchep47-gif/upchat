@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -8,14 +10,49 @@ import 'theme.dart';
 
 export '../app/update_service.dart' show appVersion;
 
-/// Latest release seen this session (checked once, quietly).
+/// Latest release seen (checked quietly at launch and every few hours).
 final ValueNotifier<UpdateInfo?> latestRelease = ValueNotifier(null);
-bool _checked = false;
+DateTime? _lastCheck;
+Timer? _watch;
 
-Future<void> checkForUpdateQuietly({UpdateService? service}) async {
-  if (_checked || kIsWeb) return;
-  _checked = true;
-  latestRelease.value = await (service ?? UpdateService()).check();
+/// Checks for a new version now if the last check is old, and tells the
+/// user once per version with a notification ([notify]).
+Future<void> checkForUpdateQuietly({
+  UpdateService? service,
+  Future<void> Function(String version)? notify,
+  String? Function()? notified,
+  Future<void> Function(String version)? markNotified,
+}) async {
+  if (kIsWeb) return;
+  final now = DateTime.now();
+  if (_lastCheck != null && now.difference(_lastCheck!) < const Duration(hours: 1)) return;
+  _lastCheck = now;
+  final info = await (service ?? UpdateService()).check();
+  if (info == null) {
+    _lastCheck = null; // No network: try again on the next occasion.
+    return;
+  }
+  latestRelease.value = info;
+  if (info.isNewer && notify != null && notified?.call() != info.latestVersion) {
+    await notify(info.latestVersion);
+    await markNotified?.call(info.latestVersion);
+  }
+}
+
+/// Checks at launch, then every 6 hours while UpChat runs.
+void watchForUpdates({
+  required Future<void> Function(String version) notify,
+  required String? Function() notified,
+  required Future<void> Function(String version) markNotified,
+}) {
+  if (kIsWeb) return;
+  Future<void> run() => checkForUpdateQuietly(notify: notify, notified: notified, markNotified: markNotified);
+  unawaited(run());
+  _watch?.cancel();
+  _watch = Timer.periodic(const Duration(hours: 6), (_) {
+    _lastCheck = null;
+    unawaited(run());
+  });
 }
 
 /// "Mises à jour" row of the settings: shows the installed version, and the

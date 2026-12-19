@@ -4,16 +4,19 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../app/voice.dart';
 import '../phone_mesh/phone_mesh.dart';
 import '../phone_mesh/phone_mesh_controller.dart';
 import '../platform/permissions.dart';
+import 'activate.dart';
 import 'design/glass.dart';
 import 'design/widgets.dart';
 import 'format.dart';
+import 'settings_screen.dart' show renamePhone;
 import 'theme.dart';
 
-/// Chat with the phones around, over Bluetooth, without a radio or the
-/// Internet. The public room, or with [peer] a private conversation
+/// Chat with the phones around (Bluetooth, same Wi‑Fi or hotspot), without
+/// the Internet: text and voice messages. The public room, or with [peer] a private conversation
 /// encrypted end to end.
 class PhoneChatScreen extends StatefulWidget {
   const PhoneChatScreen({super.key, this.peer});
@@ -29,6 +32,7 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   late final PhoneMeshController _phones;
+  final _recorder = VoiceRecorder();
 
   @override
   void initState() {
@@ -37,13 +41,26 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
     final peer = widget.peer;
     if (peer == null) {
       _phones.viewing = true;
-      _phones.markRead();
     } else {
       _phones.viewingPeer = peer;
-      _phones.markPrivateRead(peer);
     }
+    // After this frame: marking read notifies the screens being built.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (peer == null) {
+        _phones.markRead();
+      } else {
+        _phones.markPrivateRead(peer);
+      }
+    });
     _phones.load();
     _text.addListener(() => setState(() {}));
+    _recorder.addListener(_onRecorder);
+    _recorder.onLimit = (r) => _sendVoice(r);
+  }
+
+  void _onRecorder() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -55,12 +72,38 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
     }
     _text.dispose();
     _focus.dispose();
+    _recorder.removeListener(_onRecorder);
+    _recorder.dispose();
     super.dispose();
   }
 
-  Future<void> _start() async {
-    if (!await Permissions.bluetooth(context, phones: true)) return;
-    await _phones.start();
+  Future<void> _start() => activatePhones(context, _phones);
+
+  Future<void> _record() async {
+    if (!await Permissions.microphone(context)) return;
+    try {
+      await _recorder.start();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Micro indisponible.')));
+      }
+    }
+  }
+
+  Future<void> _stopAndSend() async => _sendVoice(await _recorder.stop());
+
+  Future<void> _sendVoice(Recording? r) async {
+    if (r == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Message vocal trop court.')));
+      }
+      return;
+    }
+    try {
+      await _phones.sendVoice(r, peer: widget.peer);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
   }
 
   Future<void> _send() async {
@@ -78,27 +121,7 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
     }
   }
 
-  Future<void> _rename() async {
-    final c = TextEditingController(text: _phones.nickname);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Ton nom pour les téléphones proches'),
-        content: TextField(
-          key: const Key('phone-name-input'),
-          controller: c,
-          autofocus: true,
-          maxLength: 40,
-          decoration: const InputDecoration(hintText: 'Pseudo'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annuler')),
-          TextButton(key: const Key('phone-name-save'), onPressed: () => Navigator.pop(context, c.text), child: const Text('Enregistrer')),
-        ],
-      ),
-    );
-    if (name != null && name.trim().isNotEmpty) await _phones.rename(name);
-  }
+  Future<void> _rename() => renamePhone(context, _phones);
 
   void _showPeers() {
     showModalBottomSheet<void>(
@@ -208,15 +231,18 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
                           return peer == null ? const SizedBox.shrink() : _PrivateNote(name: title);
                         }
                         if (i == msgs.length + 1) return _OffBanner(controller: p, onStart: _start);
-                        return _Bubble(message: msgs[i]);
+                        return _Bubble(message: msgs[i], phones: p);
                       },
                     ),
             ),
-            if (p.running)
+            if (p.running && _recorder.recording)
+              _RecordingBar(recorder: _recorder, onCancel: _recorder.cancel, onSend: _stopAndSend)
+            else if (p.running)
               _PhoneComposer(
                 controller: _text,
                 focus: _focus,
                 onSend: _send,
+                onRecord: _record,
                 hint: peer == null ? 'Message aux téléphones proches' : 'Message privé à $title',
               ),
             if (!p.running) SizedBox(height: MediaQuery.paddingOf(context).bottom),
@@ -240,9 +266,9 @@ class _Intro extends StatelessWidget {
       children: [
         EmptyState(
           icon: Icons.bluetooth_connected_rounded,
-          title: 'Discute sans radio ni Internet',
-          message: 'Les téléphones proches (environ 30 à 100 m) se parlent en Bluetooth et se relaient les messages, '
-              'jusqu’à 7 téléphones de distance. Tous doivent avoir UpChat.',
+          title: 'Discute sans Internet',
+          message: 'Les téléphones proches se parlent en Bluetooth (environ 30 à 100 m), sur le même Wi‑Fi ou par un '
+              'point d’accès, et se relaient les messages jusqu’à 7 téléphones de distance. Tous doivent avoir UpChat.',
           action: FilledButton.icon(
             key: const Key('phone-mesh-start'),
             onPressed: p.starting ? null : onStart,
@@ -299,8 +325,9 @@ class _OffBanner extends StatelessWidget {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.message});
+  const _Bubble({required this.message, required this.phones});
   final PhoneMessage message;
+  final PhoneMeshController phones;
 
   @override
   Widget build(BuildContext context) {
@@ -323,7 +350,10 @@ class _Bubble extends StatelessWidget {
               if (!m.mine && !m.isPrivate)
                 Text(m.nickname,
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _colorFor(m.from))),
-              Text(m.text, style: TextStyle(fontSize: 16.5, color: fg, height: 1.25)),
+              if (m.voice != null)
+                _VoiceBody(message: m, phones: phones, color: fg)
+              else
+                Text(m.text, style: TextStyle(fontSize: 16.5, color: fg, height: 1.25)),
               const SizedBox(height: 2),
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -457,7 +487,7 @@ class _PeersSheet extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.all(20),
               child: Text(
-                p.running ? 'Aucun téléphone entendu pour l’instant.' : 'Active le salon pour voir les téléphones proches.',
+                p.running ? 'Aucun téléphone entendu pour l’instant.' : 'Active UpChat pour voir les téléphones proches.',
                 style: TextStyle(color: t.textSecondary),
               ),
             ),
@@ -466,7 +496,7 @@ class _PeersSheet extends StatelessWidget {
               key: Key('phone-peer-${peer.id}'),
               leading: Avatar(label: peer.nickname.isEmpty ? '?' : peer.nickname.substring(0, 1), seed: peer.id.hashCode, size: 40),
               title: Text(peer.nickname),
-              subtitle: Text('${peer.direct ? 'En direct' : 'Par relais'} · vu ${listTime(peer.lastSeen)}'),
+              subtitle: Text('${peer.direct ? 'En direct · ${wayLabel(peer.via)}' : 'Par relais'} · vu ${listTime(peer.lastSeen)}'),
               trailing: const Icon(Icons.lock_outline_rounded, size: 20),
               onTap: () {
                 final nav = Navigator.of(context);
@@ -508,10 +538,17 @@ class _PeersSheet extends StatelessWidget {
 }
 
 class _PhoneComposer extends StatelessWidget {
-  const _PhoneComposer({required this.controller, required this.focus, required this.onSend, required this.hint});
+  const _PhoneComposer({
+    required this.controller,
+    required this.focus,
+    required this.onSend,
+    required this.onRecord,
+    required this.hint,
+  });
   final TextEditingController controller;
   final FocusNode focus;
   final VoidCallback onSend;
+  final VoidCallback onRecord;
   final String hint;
 
   @override
@@ -553,6 +590,20 @@ class _PhoneComposer extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
+          if (controller.text.trim().isEmpty)
+            IconButton(
+              key: const Key('phone-record'),
+              tooltip: 'Message vocal',
+              style: IconButton.styleFrom(
+                minimumSize: const Size(46, 46),
+                backgroundColor: UpTokens.accent,
+                foregroundColor: Colors.white,
+                shape: const CircleBorder(),
+              ),
+              onPressed: onRecord,
+              icon: const Icon(Icons.mic_rounded),
+            )
+          else
           IconButton(
             key: const Key('phone-send'),
             tooltip: 'Envoyer',
@@ -576,3 +627,127 @@ class _PhoneComposer extends StatelessWidget {
 Future<void> openPhoneChat(NavigatorState nav, PhoneMeshController phones, {String? peer}) => nav.push(MaterialPageRoute<void>(
       builder: (_) => ChangeNotifierProvider.value(value: phones, child: PhoneChatScreen(peer: peer)),
     ));
+
+/// While recording a voice message: time, loudness, cancel or send.
+class _RecordingBar extends StatelessWidget {
+  const _RecordingBar({required this.recorder, required this.onCancel, required this.onSend});
+  final VoiceRecorder recorder;
+  final VoidCallback onCancel;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = UpTokens.of(context);
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    final left = VoiceRecorder.maxDuration - recorder.elapsed;
+    return Padding(
+      key: const Key('phone-recording'),
+      padding: EdgeInsets.fromLTRB(8, 6, 8, math.max(bottom, 8)),
+      child: Row(
+        children: [
+          IconButton(
+            key: const Key('phone-record-cancel'),
+            tooltip: 'Annuler',
+            onPressed: onCancel,
+            icon: const Icon(Icons.delete_outline_rounded, color: UpTokens.danger),
+          ),
+          Expanded(
+            child: Lifted(
+              child: Glass(
+                radius: 22,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                child: Row(
+                  children: [
+                    const Icon(Icons.fiber_manual_record_rounded, color: UpTokens.danger, size: 14),
+                    const SizedBox(width: 8),
+                    Text(formatDuration(recorder.elapsed.inMilliseconds),
+                        style: TextStyle(fontSize: 16, color: t.text, fontFeatures: const [FontFeature.tabularFigures()])),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: LinearProgressIndicator(
+                          value: recorder.level,
+                          minHeight: 6,
+                          color: UpTokens.accent,
+                          backgroundColor: t.separator,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text('${math.max(0, left.inSeconds)} s', style: TextStyle(fontSize: 13, color: t.textSecondary)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            key: const Key('phone-record-send'),
+            tooltip: 'Envoyer le message vocal',
+            style: IconButton.styleFrom(
+              minimumSize: const Size(46, 46),
+              backgroundColor: UpTokens.accent,
+              foregroundColor: Colors.white,
+              shape: const CircleBorder(),
+            ),
+            onPressed: onSend,
+            icon: const Icon(Icons.arrow_upward_rounded),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A voice message in a bubble: play or stop, progress, length.
+class _VoiceBody extends StatelessWidget {
+  const _VoiceBody({required this.message, required this.phones, required this.color});
+  final PhoneMessage message;
+  final PhoneMeshController phones;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = message.voice!;
+    return ListenableBuilder(
+      listenable: VoicePlayer.instance,
+      builder: (context, _) {
+        final player = VoicePlayer.instance;
+        final playing = player.playing == message.id;
+        final progress = playing && v.durationMs > 0 ? (player.position.inMilliseconds / v.durationMs).clamp(0.0, 1.0) : 0.0;
+        return SizedBox(
+          width: 210,
+          child: Row(
+            children: [
+              IconButton(
+                key: Key('phone-play-${message.id}'),
+                tooltip: playing ? 'Arrêter' : 'Écouter',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => player.toggle(message.id, () => phones.sound(message.id), v.mime),
+                icon: Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded, color: color, size: 30),
+              ),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 4,
+                    color: color,
+                    backgroundColor: color.withValues(alpha: 0.25),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                formatDuration(playing ? player.position.inMilliseconds : v.durationMs),
+                key: Key('phone-voice-${message.id}'),
+                style: TextStyle(fontSize: 13, color: color.withValues(alpha: 0.8)),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

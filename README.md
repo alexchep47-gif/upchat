@@ -1,77 +1,77 @@
 # UpChat
 
-Messagerie **sans Internet ni réseau mobile** pour Android : ton téléphone pilote une
-radio LoRa (modules compatibles avec le protocole maillé ouvert Meshtastic : T‑Beam,
-Heltec, RAK, T‑Echo…) en Bluetooth ou en Wi‑Fi, et les radios relaient les messages
-de proche en proche sur plusieurs kilomètres.
+Messagerie **sans Internet ni réseau mobile** pour Android, de téléphone à téléphone :
 
-UpChat est une application indépendante : elle parle le protocole ouvert, avec sa
-propre interface et sa propre identité. Elle n’est pas affiliée au projet Meshtastic.
+* **Bluetooth** : les téléphones proches (quelques dizaines de mètres) se trouvent seuls ;
+* **même Wi‑Fi** : tous les téléphones connectés au même réseau se trouvent seuls ;
+* **point d’accès mobile** : un téléphone partage sa connexion, les autres s’y connectent —
+  pas besoin d’Internet, le point d’accès sert seulement de réseau local.
+
+Les téléphones se relaient les messages (jusqu’à 7 téléphones de distance). Aucun serveur,
+aucun compte, aucune radio.
 
 ## Ce que fait l’app
 
 | Onglet | Fonctions |
 | --- | --- |
-| **Messages** | Canaux de groupe chiffrés et messages privés, statut de chaque message (en file, envoyé, relayé, reçu, échec + motif), réessai, réponse en privé, notifications |
-| **Nœuds** | Toutes les radios entendues : nom, distance, signal (SNR/RSSI), nombre de sauts, batterie, télémétrie, favoris, traceroute |
-| **Carte** | Position des radios sur OpenStreetMap, « me localiser » |
-| **Radio** | Connexion Bluetooth (toutes les radios proches, y compris déjà appairées) ou Wi‑Fi (recherche automatique sur le réseau : mDNS + balayage, chaque radio confirmée par le protocole ; ou IP à la main), nom de la radio, région/portée LoRa, canaux (créer, clé privée aléatoire, partage par QR code, import par QR ou lien), position fixe depuis le téléphone, thème, effacement des données |
+| **Messages** | Salon public des téléphones proches et conversations privées, messages vocaux, statut (en attente, envoyé, reçu, lu), notifications |
+| **Proches** | Téléphones à portée (Bluetooth ou Wi‑Fi, en direct ou par relais, distance), téléphones déjà croisés |
+| **Carte** | Position des téléphones qui la partagent (OpenStreetMap, zones vues gardées hors‑ligne), partage de ma position |
+| **Réglages** | Nom, empreinte, liaisons Bluetooth / Wi‑Fi et point d’accès, adresses saisies à la main, relais chiffré, position, arrière‑plan, apparence, mises à jour |
 
-Mises à jour : l’app lit la dernière release GitHub, télécharge l’APK de l’architecture du
-téléphone, vérifie son SHA‑256, puis Android vérifie le paquet, la signature et le numéro de
-version avant d’installer.
+**Messages vocaux** : enregistrés en AAC mono 16 kHz à 20 kb/s (environ 2,5 Ko par seconde,
+15 s au plus), envoyés en fragments sur le maillage ; privés, ils sont chiffrés de bout en bout.
 
-**Version web (PWA)** : la même app s’ouvre dans Chrome ou Edge, s’installe sur l’écran
-d’accueil et démarre sans réseau. Elle se connecte à la radio par Web Bluetooth (pas de Wi‑Fi :
-un navigateur ne peut pas ouvrir de connexion directe vers une radio du réseau local). Safari et
-Firefox n’ont pas Web Bluetooth.
+**Chiffrement** : chaque téléphone a une identité (Ed25519 pour signer, X25519 pour chiffrer).
+Les conversations privées utilisent une session Noise XX ; l’empreinte se compare de vive voix.
 
-Les permissions (Bluetooth, position, caméra, notifications) sont demandées au moment
-où la fonction sert, avec une explication et une alternative si tu refuses.
+**Relais chiffré** : un message privé pour un téléphone absent est scellé pour lui seul
+(X25519 + ChaCha20‑Poly1305) ; les téléphones qui le croisent le gardent jusqu’à 24 h et le
+lui remettent quand ils le rencontrent, sans pouvoir le lire.
 
-L’historique est stocké chiffré (AES, clé dans le Keystore Android) et ne quitte jamais
-le téléphone autrement que par la radio. Aucun serveur, aucun compte.
+**Notifications** : à la réception d’un message (public, privé ou vocal) quand l’écran de la
+conversation n’est pas ouvert, et quand une nouvelle version d’UpChat est disponible. Avec
+l’option arrière‑plan, UpChat reçoit et relaie même app fermée.
+
+**Mises à jour** : l’app lit la dernière version publiée, télécharge l’APK de l’architecture du
+téléphone, vérifie son SHA‑256, puis Android vérifie le paquet, la signature et la version.
+
+Les permissions (Bluetooth, micro, position, notifications) sont demandées au moment où la
+fonction sert, avec une explication et une alternative si tu refuses.
+
+L’historique est stocké chiffré (AES, clé dans le Keystore Android).
 
 ## Architecture
 
 ```
-lib/mesh/proto/        codec protobuf écrit à la main (vérifié octet par octet contre les bindings officiels)
-lib/mesh/transport/    liens radio : TCP (trames 0x94C3) ; Bluetooth LE dans lib/platform/ble_link.dart
-lib/mesh/state/        machines à états explicites : connexion radio, statut d’un message
-lib/mesh/mesh_client.dart  handshake, nœuds, messages, ACK, admin (canaux, config), traceroute, redémarrages
-lib/app/               contrôleur (ChangeNotifier), stockage chiffré, notifications
-lib/ui/                écrans Flutter (Material 3, clair/sombre, français)
+lib/phone_mesh/phone_mesh.dart      maillage : annonces, relais, fragments, vocaux, privés, positions, relais scellé
+lib/phone_mesh/ble_transport.dart   liaison Bluetooth LE (Android)
+lib/phone_mesh/lan_transport.dart   liaison Wi‑Fi / point d’accès : annonce UDP 47851, liens TCP 47852
+lib/phone_mesh/multi_transport.dart Bluetooth et Wi‑Fi en même temps
+lib/phone_mesh/noise.dart, sealed.dart, identity.dart   chiffrement
+lib/app/                            stockage chiffré, notifications, enregistrement et lecture des vocaux
+lib/ui/                             écrans Flutter (clair/sombre, français)
 ```
 
 ## Vérifications (GitHub Actions)
 
-* **checks** : `dart analyze --fatal-infos`, tests du codec, des machines à états et de l’UI.
-* **mesh-live** : deux vrais firmwares radio (`meshtasticd`, PHY LoRa simulé par UDP)
-  maillés entre eux ; le client UpChat les pilote sans aucun mock (handshake, renommage
-  + redémarrage, découverte, messages dans les deux sens, rafale, traceroute, canal
-  privé, limites, reconnexion).
-* **android-e2e** : l’APK tourne sur un émulateur Android 11 ; le test pilote l’interface
-  (connexion Wi‑Fi à la radio A, liste des nœuds, envoi d’un message reçu réellement par
-  la radio B, réception de la réponse de B, déconnexion).
+* **checks** : `dart analyze --fatal-infos` et tous les tests : maillage, chiffrement, relais
+  scellé, vocaux, positions, liaison Wi‑Fi sur de vrais sockets (découverte, adresse à la main,
+  reconnexion), interface.
+* **android-e2e** : l’APK tourne sur un émulateur Android 11 ; un autre téléphone (même code
+  de maillage) tourne sur la machine de CI. L’app le joint par le réseau de l’émulateur, puis
+  échange texte, message vocal AAC réel dans les deux sens (lecture comprise) et message
+  privé chiffré ; captures de l’écran et des notifications.
 * **pwa** : l’app web tourne dans un vrai Chromium : installable, puis relancée réseau coupé.
-* **PWA sur GitHub Pages** (sur `main`) : publie l’app web.
-* **Build Android APK** : APK release signé (keystore fournie par les secrets GitHub).
-
-En local :
-
-```bash
-pip install meshtastic           # seulement pour configurer le labo
-./tool/mesh_lab.sh               # 2 radios : 127.0.0.1:4403 et :4404
-MESH_NODE_A=127.0.0.1:4403 MESH_NODE_B=127.0.0.1:4404 flutter test --tags live test/live
-```
+* **Pages** (sur `main`) : publie l’app web et la page d’essai à deux téléphones (`twin.html`).
+* **Build Android APK** : APK release signé.
 
 ## Limites connues
 
-* Bluetooth (Android et Web Bluetooth) : impossible à tester en CI sans matériel ; la
-  classification des appareils est testée, la liaison radio est à valider avec une vraie radio.
-* Messages privés dans le labo simulé : le firmware répond « canal ou clé différents »
-  (même avec le client officiel en ligne de commande). Sur vraies radios, les messages
-  privés reposent sur l’échange de clés publiques entre radios.
-* Pas encore de service en arrière-plan : la connexion radio vit tant que l’app est ouverte.
-* La bibliothèque Bluetooth `flutter_blue_plus` est utilisée sous sa licence non commerciale :
-  une diffusion commerciale demande une licence payante.
+* Bluetooth : impossible à tester en CI sans téléphones ; la logique est testée, la liaison
+  elle‑même se valide sur de vrais téléphones.
+* Point d’accès : certains téléphones isolent les appareils connectés à leur point d’accès ;
+  l’adresse saisie à la main (Réglages › Adresses) contourne une découverte bloquée, pas
+  une isolation complète.
+* L’émulateur n’a pas de micro : en CI, le vocal envoyé par l’app est un vrai fichier AAC
+  préparé sur la machine ; l’enregistrement au micro se vérifie sur un vrai téléphone.

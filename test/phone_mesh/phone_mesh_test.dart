@@ -85,11 +85,12 @@ void main() {
     expect(b.messages, isEmpty);
   });
 
-  test('leaving removes the phone from the others’ lists', () async {
+  test('leaving removes the phone from the others’ lists (but its keys are kept)', () async {
     await c.stop();
     await air.settle();
-    expect(a.peers.containsKey(c.myId), isFalse);
-    expect(b.peers.containsKey(c.myId), isFalse);
+    expect(a.activePeers.any((p) => p.id == c.myId), isFalse);
+    expect(b.activePeers.any((p) => p.id == c.myId), isFalse);
+    expect(a.peers[c.myId]!.noiseKey, isNotNull, reason: 'for sealed private messages while it is away');
   });
 
   group('private messages', () {
@@ -160,7 +161,8 @@ void main() {
       await air.settle();
       final m = await a.sendPrivate(c.myId, 'quand tu reviens');
       await air.settle();
-      expect(m.status, PrivateStatus.sending);
+      expect(m.status, PrivateStatus.sent, reason: 'sealed to its key, carried by the others');
+      expect(b.stored.where((s) => s.recipient == c.myId), isNotEmpty, reason: 'Bruno keeps it for Chloé');
       await c.start();
       await air.settle();
       await air.settle();

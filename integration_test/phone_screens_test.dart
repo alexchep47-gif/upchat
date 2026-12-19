@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:provider/provider.dart';
-import 'package:upchat/app/mesh_controller.dart';
 import 'package:upchat/app/storage.dart';
 import 'package:upchat/app/theme_mode.dart';
 import 'package:upchat/phone_mesh/identity.dart';
@@ -21,7 +20,7 @@ import '../test/phone_mesh/memory_air.dart';
 
 /// Screens of the phone-to-phone chat. Three phones in a line
 /// (this one — Bruno — Chloé): the mesh, its signatures, relaying and
-/// encrypted storage are the real ones; only the Bluetooth radio is replaced
+/// encrypted storage are the real ones; only the Bluetooth link is replaced
 /// by links in memory (the desktop has none). Writes PNGs to $SCREENS_DIR:
 ///
 ///   SCREENS_DIR=out xvfb-run flutter test integration_test/phone_screens_test.dart -d linux
@@ -45,15 +44,13 @@ void main() {
     late PhoneMeshController me;
     late PhoneMesh bruno, chloe;
     late MemoryAir air;
-    late MeshController radio;
     await tester.runAsync(() async {
       await loadFonts();
       final dir = await Directory.systemTemp.createTemp('upchat_phones');
       await LocalStore.instance.initForTest(dir.path);
-      radio = MeshController(store: LocalStore.instance);
       air = MemoryAir();
       final mine = air.node('A', ['B']);
-      me = PhoneMeshController(store: LocalStore.instance, transport: () => mine);
+      me = PhoneMeshController(store: LocalStore.instance, ways: (_) => [('ble', mine)]);
       PhoneMeshController.instance = me;
       await me.load();
       await me.rename('Alex');
@@ -70,11 +67,8 @@ void main() {
       themeMode.value = mode;
       await tester.pumpWidget(RepaintBoundary(
         key: key,
-        child: MultiProvider(
-          providers: [
-            ChangeNotifierProvider<MeshController>.value(value: radio),
-            ChangeNotifierProvider<PhoneMeshController>.value(value: me),
-          ],
+        child: ChangeNotifierProvider<PhoneMeshController>.value(
+          value: me,
           // A new app each time: no route or sheet left from the last one.
           child: MaterialApp(
             key: UniqueKey(),

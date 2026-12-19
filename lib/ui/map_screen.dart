@@ -1,22 +1,22 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
-import '../app/mesh_controller.dart';
+import '../phone_mesh/phone_mesh_controller.dart';
 import '../platform/permissions.dart';
 import 'design/glass.dart';
 import 'design/widgets.dart';
 import 'format.dart';
-import 'node_detail_screen.dart';
+import 'phone_chat_screen.dart';
+import 'settings_screen.dart' show setPositionSharing;
 import 'theme.dart';
-import 'waypoint_sheets.dart';
 
-/// Map of every node that shared its position and of the points shared on
-/// the mesh. Tiles come from OpenStreetMap; the ones already seen stay
-/// available offline for 30 days (see main.dart). Long-press to share a point.
+/// Map of the phones around that share their position (sent over
+/// Bluetooth or Wi‑Fi, no Internet needed), and of this phone. Tiles come
+/// from OpenStreetMap; the ones already seen stay available offline for 30
+/// days (see main.dart).
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key});
 
@@ -32,8 +32,8 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _locate() async {
     final ok = await Permissions.location(
       context,
-      reason: 'Pour te placer sur la carte, à côté des radios.',
-      alternative: 'Sans position, la carte montre quand même les radios qui partagent la leur.',
+      reason: 'Pour te placer sur la carte, à côté des téléphones proches.',
+      alternative: 'Sans position, la carte montre quand même les téléphones qui partagent la leur.',
     );
     if (!ok) return;
     setState(() => _locating = true);
@@ -42,7 +42,7 @@ class _MapScreenState extends State<MapScreen> {
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)),
       );
       _phone = LatLng(p.latitude, p.longitude);
-      _map.move(_phone!, 14);
+      _map.move(_phone!, 15);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -55,40 +55,26 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final mesh = context.watch<MeshController>();
-    final located = mesh.client.nodes.values.where((n) => n.position?.isValid ?? false).toList();
-    final points = [for (final n in located) LatLng(n.position!.latitude!, n.position!.longitude!)];
-    final initial = points.isNotEmpty ? points.first : const LatLng(3.848, 11.502);
-    final wps = mesh.waypoints().where((w) => w.hasPosition).toList();
-    final framed = [...points, for (final w in wps) LatLng(w.latitude!, w.longitude!)];
-    // Nodes at almost the same spot (often rounded positions) would hide each
-    // other: fan them out sideways.
-    final spread = <int, int>{};
-    for (var i = 0; i < located.length; i++) {
-      var k = 0;
-      for (var j = 0; j < i; j++) {
-        if (haversine(points[i].latitude, points[i].longitude, points[j].latitude, points[j].longitude) < 150) k++;
-      }
-      spread[located[i].num] = k;
-    }
-
+    final p = context.watch<PhoneMeshController>();
     final t = UpTokens.of(context);
     final pad = MediaQuery.paddingOf(context);
+    final located = [for (final x in p.knownPeers) if (x.position != null) x];
+    final mine = p.mesh?.myPosition;
+    final me = _phone ?? (mine == null ? null : LatLng(mine.latitude, mine.longitude));
+    final points = [for (final x in located) LatLng(x.position!.latitude, x.position!.longitude)];
+    final framed = [...points, ?me];
+    final activeIds = {for (final x in p.peers) x.id};
     return Scaffold(
       body: Stack(
         children: [
           FlutterMap(
             mapController: _map,
             options: MapOptions(
-              initialCenter: initial,
-              initialZoom: framed.isEmpty ? 5 : 12,
+              initialCenter: framed.isNotEmpty ? framed.first : const LatLng(3.848, 11.502),
+              initialZoom: framed.isEmpty ? 5 : 15,
               initialCameraFit: framed.length > 1
-                  ? CameraFit.coordinates(coordinates: framed, padding: const EdgeInsets.all(70), maxZoom: 15)
+                  ? CameraFit.coordinates(coordinates: framed, padding: const EdgeInsets.all(80), maxZoom: 17)
                   : null,
-              onLongPress: (_, at) {
-                HapticFeedback.mediumImpact();
-                showWaypointEditor(context, at: at);
-              },
             ),
             children: [
               TileLayer(
@@ -98,102 +84,69 @@ class _MapScreenState extends State<MapScreen> {
                 tileProvider: NetworkTileProvider(silenceExceptions: true),
                 maxZoom: 19,
               ),
+              if (me != null && mine != null && _phone == null && mine.accuracy > 15)
+                CircleLayer(circles: [
+                  CircleMarker(
+                    point: me,
+                    radius: mine.accuracy.toDouble(),
+                    useRadiusInMeter: true,
+                    color: UpTokens.accent.withValues(alpha: 0.12),
+                    borderColor: UpTokens.accent.withValues(alpha: 0.4),
+                    borderStrokeWidth: 1,
+                  ),
+                ]),
               MarkerLayer(
                 markers: [
-                  for (final w in wps)
+                  for (final x in located)
                     Marker(
-                      point: LatLng(w.latitude!, w.longitude!),
-                      width: 130,
-                      height: 70,
+                      point: LatLng(x.position!.latitude, x.position!.longitude),
+                      width: 170,
+                      height: 66,
                       child: GestureDetector(
-                        key: Key('wp-marker-${w.id}'),
-                        onTap: () => showWaypointDetails(context, w, from: _phone),
+                        key: Key('map-peer-${x.id}'),
+                        onTap: () => openPhoneChat(Navigator.of(context), p, peer: x.id),
                         child: Column(
                           children: [
-                            Container(
-                              width: 42,
-                              height: 42,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: t.surfaceElevated,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: UpTokens.accent, width: 2.5),
-                                boxShadow: const [
-                                  BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3)),
-                                ],
+                            Opacity(
+                              opacity: activeIds.contains(x.id) ? 1 : 0.55,
+                              child: Avatar(
+                                label: x.nickname.isEmpty ? '?' : x.nickname.substring(0, 1).toUpperCase(),
+                                seed: x.id.hashCode,
+                                size: 36,
                               ),
-                              child: Text(w.emoji ?? '📍', style: const TextStyle(fontSize: 22)),
                             ),
-                            if (w.name.isNotEmpty)
-                              Container(
-                                margin: const EdgeInsets.only(top: 3),
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: Colors.black54,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  w.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
+                            Container(
+                              margin: const EdgeInsets.only(top: 2),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
+                              child: Text(
+                                [
+                                  x.nickname,
+                                  relativeTime(x.position!.time),
+                                  if (me != null)
+                                    distanceLabel(haversine(me.latitude, me.longitude, x.position!.latitude, x.position!.longitude)),
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white, fontSize: 10),
                               ),
+                            ),
                           ],
                         ),
                       ),
                     ),
-                  for (final n in located)
+                  if (me != null)
                     Marker(
-                      point: LatLng(n.position!.latitude!, n.position!.longitude!),
-                      width: 170,
-                      height: 64,
-                      child: Transform.translate(
-                        offset: Offset((spread[n.num] ?? 0) * 70.0, (spread[n.num] ?? 0) * 26.0),
-                        child: GestureDetector(
-                          onTap: () => Navigator.of(
-                            context,
-                          ).push(MaterialPageRoute<void>(builder: (_) => NodeDetailScreen(nodeNum: n.num))),
-                          child: Column(
-                            children: [
-                              NodeBadge(label: n.shortName, seed: n.num, size: 36),
-                              Container(
-                                margin: const EdgeInsets.only(top: 2),
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: Colors.black54,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  n.num == mesh.myNum
-                                      ? 'Ma radio'
-                                      : [
-                                          relativeTime(n.lastHeardAt),
-                                          if (n.position!.uncertaintyMeters != null)
-                                            '± ${distanceLabel(n.position!.uncertaintyMeters!)}',
-                                        ].join(' · '),
-                                  style: const TextStyle(color: Colors.white, fontSize: 10),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (_phone != null)
-                    Marker(
-                      point: _phone!,
+                      point: me,
                       width: 22,
                       height: 22,
                       child: Container(
+                        key: const Key('map-me'),
                         decoration: BoxDecoration(
                           color: UpTheme.signal,
                           shape: BoxShape.circle,
                           border: Border.all(color: Colors.white, width: 3),
+                          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6)],
                         ),
                       ),
                     ),
@@ -217,14 +170,10 @@ class _MapScreenState extends State<MapScreen> {
                       children: [
                         const Icon(Icons.map_rounded, color: UpTokens.accent, size: 20),
                         const SizedBox(width: 8),
-                        Text(
-                          'Carte',
-                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text),
-                        ),
+                        Text('Carte', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: t.text)),
                         Flexible(
                           child: Text(
-                            '  ·  ${located.length} nœud${located.length > 1 ? 's' : ''}'
-                            '${wps.isEmpty ? '' : '  ·  ${wps.length} point${wps.length > 1 ? 's' : ''}'}',
+                            '  ·  ${located.length} téléphone${located.length > 1 ? 's' : ''}',
                             key: const Key('map-counts'),
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 15, color: t.textSecondary),
@@ -234,16 +183,16 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                   ),
                 ),
-                if (located.isEmpty && wps.isEmpty)
+                if (located.isEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
                     child: Glass(
                       radius: 18,
                       padding: const EdgeInsets.all(14),
                       child: Text(
-                        mesh.isReady
-                            ? 'Aucune radio n’a encore partagé sa position. Elles apparaîtront ici dès qu’elles l’envoient.'
-                            : 'Connecte ta radio pour voir les nœuds du maillage sur la carte.',
+                        p.running
+                            ? 'Aucun téléphone proche ne partage sa position pour l’instant. Ils apparaîtront ici dès qu’ils l’envoient.'
+                            : 'Active UpChat pour voir les téléphones proches qui partagent leur position.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: t.text, fontSize: 15),
                       ),
@@ -255,15 +204,27 @@ class _MapScreenState extends State<MapScreen> {
           Positioned(
             left: 16,
             right: 84,
-            bottom: pad.bottom + 18,
+            bottom: pad.bottom + 12,
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Glass(
-                radius: 14,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Text(
-                  'Appui long pour partager un point · zones vues gardées hors-ligne',
-                  style: TextStyle(fontSize: 12.5, color: t.text),
+              child: Lifted(
+                radius: 26,
+                child: Glass(
+                  radius: 26,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.share_location_rounded, size: 20, color: p.sharingPosition ? UpTokens.accent : t.textSecondary),
+                      const SizedBox(width: 8),
+                      Flexible(child: Text('Partager ma position', style: TextStyle(fontSize: 15, color: t.text))),
+                      Switch.adaptive(
+                        key: const Key('map-share'),
+                        value: p.sharingPosition,
+                        onChanged: (v) => setPositionSharing(context, p, v),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
