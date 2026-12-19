@@ -149,8 +149,11 @@ jobs:
           - Bluetooth, même Wi‑Fi ou point d’accès mobile : aucune radio, aucun serveur
           - Messages vocaux (jusqu’à 15 s), publics ou privés chiffrés de bout en bout
           - Relais chiffré : les téléphones gardent et remettent les messages privés des absents sans pouvoir les lire
-          - Carte des téléphones qui partagent leur position
-          - Notifications à la réception des messages et à chaque nouvelle version
+          - Photos, contacts, réactions, photo de profil, noms de contacts personnalisés, fonds d’écran
+          - Appels vocaux et vidéo entre téléphones du même Wi‑Fi ou point d’accès
+          - Carte : téléphones qui partagent leur position et points partagés (eau, hôpital, pharmacie, boulangerie, station…)
+          - SOS : alerte à tous, photo, enregistrement, batterie, position, verrouillage en 10 s, annulable ; SMS aux numéros d’urgence si personne n’est à portée, et relais par Internet
+          - Notifications à la réception des messages, des alertes SOS et des appels, et à chaque nouvelle version
 
           Installe \`UpChat-$NAME-$BUILD-universal.apk\` (ou la version de ton processeur, souvent arm64-v8a).
           Commit : ${GITHUB_SHA}
