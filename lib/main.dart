@@ -6,6 +6,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
+import 'app/calls.dart';
 import 'app/notifications.dart';
 import 'app/sos.dart';
 import 'app/storage.dart';
@@ -47,6 +48,7 @@ Future<void> main() async {
   await loadWallpaper();
   runApp(UpChatApp(phones: phones, notifier: notifier));
   await phones.load();
+  CallController.instance = CallController(phones: phones, notifier: notifier);
   unawaited(sos.refreshLock());
   // Alerts of UpChat users out of reach, by Internet (not on the trial page).
   if (twinTransport == null) sos.startListening();

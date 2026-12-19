@@ -9,6 +9,7 @@ import '../phone_mesh/phone_mesh.dart';
 import '../phone_mesh/phone_mesh_controller.dart';
 import '../platform/permissions.dart';
 import 'activate.dart';
+import 'call_screen.dart';
 import 'chat_extras.dart';
 import 'design/wallpapers.dart';
 import 'design/glass.dart';
@@ -225,13 +226,26 @@ class _PhoneChatScreenState extends State<PhoneChatScreen> {
                           tooltip: 'Téléphones proches',
                           onTap: _showPeers,
                         )
-                      else
+                      else ...[
+                        UpIconButton(
+                          key: const Key('phone-call-voice'),
+                          icon: Icons.call_rounded,
+                          tooltip: 'Appel vocal (même Wi‑Fi)',
+                          onTap: () => startCall(context, p, peer, video: false),
+                        ),
+                        UpIconButton(
+                          key: const Key('phone-call-video'),
+                          icon: Icons.videocam_rounded,
+                          tooltip: 'Appel vidéo (même Wi‑Fi)',
+                          onTap: () => startCall(context, p, peer, video: true),
+                        ),
                         UpIconButton(
                           key: const Key('phone-keys'),
                           icon: Icons.verified_user_rounded,
                           tooltip: 'Chiffrement',
                           onTap: _showKeys,
                         ),
+                      ],
                     ],
                   ),
                 ),

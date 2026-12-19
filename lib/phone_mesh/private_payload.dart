@@ -11,6 +11,9 @@ class NoisePayloadType {
 
   /// A voice message (FilePacket with its message id).
   static const fileTransfer = 0x20;
+
+  /// A call's signalling (JSON: offer, answer, network candidates, end).
+  static const callSignal = 0x30;
 }
 
 /// A private message: TLV fields, id then text. Texts up to 255 bytes use a 1-byte length,

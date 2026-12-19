@@ -102,9 +102,11 @@ jobs:
           command -v ffmpeg || { sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; }
           ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=440:duration=3" -ac 1 -ar 16000 -c:a aac -b:a 20k -movflags +faststart build/voice.m4a
           ls -l build/voice.m4a
+          ffmpeg -y -loglevel error -f lavfi -i "testsrc=size=640x480:duration=1" -frames:v 1 -q:v 5 build/photo.jpg
+          ls -l build/photo.jpg
       - name: L'autre téléphone, sur la machine de CI (même code mesh, sockets TCP réels)
         run: |
-          UPCHAT_PEER_PORT=47860 VOICE_FILE=build/voice.m4a VOICE_MS=3000 \
+          UPCHAT_PEER_PORT=47860 VOICE_FILE=build/voice.m4a VOICE_MS=3000 PHOTO_FILE=build/photo.jpg \
             nohup flutter test test/host/e2e_peer_test.dart --reporter expanded > build/peer.log 2>&1 &
           for i in $(seq 1 120); do grep -q 'PAIR prêt' build/peer.log && break; sleep 2; done
           grep 'PAIR prêt' build/peer.log
@@ -117,13 +119,14 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: ./tool/e2e_android.sh emulator-5554 --dart-define=PEER_ADDRESS=10.0.2.2:47860 --dart-define=VOICE_MS=3000 --dart-define=VOICE_B64=$(base64 -w0 build/voice.m4a)
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          script: ./tool/e2e_android.sh emulator-5554 --dart-define=PEER_ADDRESS=10.0.2.2:47860 --dart-define=VOICE_MS=3000 --dart-define=VOICE_B64=$(base64 -w0 build/voice.m4a) --dart-define=LOCK_TEST=true
       - name: L'autre téléphone a tout reçu
         run: |
           for i in $(seq 1 30); do grep -q 'PAIR fin' build/peer.log && break; sleep 2; done
           cat build/peer.log | grep -E 'PAIR|passed|failed|\[E\]'
           grep -q 'All tests passed' build/peer.log
+          for want in 'photo ok' 'contact ok' 'réaction ok' 'point ok' 'sos ok'; do grep -q "PAIR.*$want" build/peer.log || { echo "manque : $want"; exit 1; }; done
       - name: Captures Android
         if: always()
         uses: actions/upload-artifact@v4

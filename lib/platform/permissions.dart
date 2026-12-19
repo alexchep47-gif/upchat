@@ -117,6 +117,13 @@ class Permissions {
     return {for (final e in want.entries) if (await e.value.isGranted) e.key};
   }
 
+  /// The camera, for a video call (Android's own dialog).
+  static Future<bool> camera() async {
+    if (kIsWeb) return true;
+    if (await Permission.camera.isGranted) return true;
+    return (await Permission.camera.request()).isGranted;
+  }
+
   static const _platform = MethodChannel('upchat/platform');
   static int? _sdk;
 

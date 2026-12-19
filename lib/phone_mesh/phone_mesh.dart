@@ -381,6 +381,20 @@ class PhoneMesh extends ChangeNotifier {
   final Map<String, int> avatarStamps = {};
   int _announces = 0;
   final _alertCtrl = StreamController<SosAlert>.broadcast();
+  final _callCtrl = StreamController<(String, Map<String, Object?>)>.broadcast();
+
+  /// Call signalling from other phones: (phone id, message). Only from the
+  /// phone itself (encrypted end to end).
+  Stream<(String, Map<String, Object?>)> get callSignals => _callCtrl.stream;
+
+  /// Sends call signalling to [peer], encrypted end to end. False when its
+  /// key is not known yet.
+  Future<bool> sendCallSignal(String peer, Map<String, Object?> message) async {
+    if (!_sessions.containsKey(peer) && peers[peer]?.noiseKey == null) return false;
+    final ok = await _sendPrivatePayload(peer, NoisePayloadType.callSignal, utf8.encode(jsonEncode(message)));
+    if (!_sessions.containsKey(peer)) unawaited(_startHandshake(peer));
+    return ok;
+  }
 
   // Private conversations: one Noise session per phone.
   final _sessions = <String, NoiseSession>{};
@@ -1229,6 +1243,13 @@ class PhoneMesh extends ChangeNotifier {
         } else if (f.mime.startsWith('audio/')) {
           await _receivePrivate(from, f.id!, p, voice: f);
         }
+      case NoisePayloadType.callSignal:
+        // Late signalling is useless (a call rings for a minute at most).
+        if (DateTime.now().millisecondsSinceEpoch - p.timestamp > 90000) return;
+        try {
+          final j = jsonDecode(utf8.decode(data));
+          if (j is Map<String, Object?>) _callCtrl.add((from, j));
+        } catch (_) {}
       case NoisePayloadType.delivered:
         _setStatus(from, utf8.decode(data, allowMalformed: true), PrivateStatus.delivered);
       case NoisePayloadType.readReceipt:
@@ -1536,6 +1557,7 @@ class PhoneMesh extends ChangeNotifier {
     unawaited(_linkSub?.cancel());
     unawaited(_messageCtrl.close());
     unawaited(_alertCtrl.close());
+    unawaited(_callCtrl.close());
     super.dispose();
   }
 }

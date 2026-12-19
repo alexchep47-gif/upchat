@@ -6,6 +6,7 @@ import '../phone_mesh/phone_mesh.dart';
 import '../phone_mesh/phone_mesh_controller.dart';
 import '../phone_mesh/rich.dart';
 import '../platform/safety.dart';
+import 'call_screen.dart';
 import 'design/widgets.dart';
 import 'photo_tools.dart';
 import 'theme.dart';
@@ -361,6 +362,28 @@ Future<void> showPeerSheet(BuildContext context, PhoneMeshController phones, Str
                     title: 'Renommer ce contact',
                     subtitle: 'Seulement sur ce téléphone',
                     onTap: () => renameContact(c, phones, peer),
+                  ),
+                  InsetRow(
+                    key: const Key('peer-call-voice'),
+                    icon: Icons.call_rounded,
+                    iconColor: const Color(0xFF34C759),
+                    title: 'Appel vocal',
+                    subtitle: 'Sur le même Wi‑Fi ou point d’accès',
+                    onTap: () {
+                      Navigator.pop(c);
+                      startCall(context, phones, peer, video: false);
+                    },
+                  ),
+                  InsetRow(
+                    key: const Key('peer-call-video'),
+                    icon: Icons.videocam_rounded,
+                    iconColor: const Color(0xFF34C759),
+                    title: 'Appel vidéo',
+                    subtitle: 'Sur le même Wi‑Fi ou point d’accès',
+                    onTap: () {
+                      Navigator.pop(c);
+                      startCall(context, phones, peer, video: true);
+                    },
                   ),
                   if (onWrite != null)
                     InsetRow(

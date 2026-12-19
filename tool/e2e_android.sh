@@ -27,6 +27,14 @@ flutter test "${E2E_TEST:-integration_test/phones_e2e_test.dart}" -d "$device" "
         adb -s "$device" shell am start -W -a android.intent.action.MAIN \
           -c android.intent.category.LAUNCHER -n com.upchat.app/.MainActivity </dev/null || true
         ;;
+      *UPCHAT_GRANT*)
+        # What a person does by tapping "Allow" in the system dialogs.
+        for perm in CAMERA RECORD_AUDIO ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do
+          adb -s "$device" shell pm grant com.upchat.app android.permission.$perm </dev/null || true
+        done
+        adb -s "$device" shell dpm set-active-admin --user 0 com.upchat.app/.SosAdminReceiver </dev/null || true
+        echo "Permissions accordées"
+        ;;
       *UPCHAT_SHOT*)
         read -r kind name <<<"${line##*UPCHAT_SHOT }"
         if [ "$kind" = shade ]; then

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../app/calls.dart';
 import '../app/notifications.dart';
 import '../app/update_service.dart';
 import '../phone_mesh/phone_mesh_controller.dart';
 import 'activate.dart';
+import 'call_screen.dart';
 import 'conversations_screen.dart';
 import 'design/glass.dart';
 import 'design/widgets.dart';
@@ -34,10 +36,19 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     widget.notifier?.onOpen = _open;
+    _watchCalls();
   }
 
-  /// A notification was tapped: a new version, the public room or a
-  /// private conversation.
+  /// A call coming in: the call screen, over whatever is shown.
+  void _watchCalls() {
+    CallController.onIncoming = (calls) {
+      if (!mounted) return;
+      showCallScreen(Navigator.of(context), calls, context.read<PhoneMeshController>());
+    };
+  }
+
+  /// A notification was tapped: a new version, the public room, a private
+  /// conversation, an alert or a call.
   void _open(String payload) {
     if (!mounted) return;
     final nav = Navigator.of(context);
@@ -46,6 +57,11 @@ class _HomeShellState extends State<HomeShell> {
       setState(() => _tab = 3);
       final info = latestRelease.value;
       if (info != null && info.isNewer) showUpdateSheet(context, info);
+      return;
+    }
+    if (payload.startsWith('call:')) {
+      final calls = CallController.instance;
+      if (calls != null && calls.session != null) showCallScreen(nav, calls, context.read<PhoneMeshController>());
       return;
     }
     if (payload.startsWith('sos:')) {
@@ -78,7 +94,12 @@ class _HomeShellState extends State<HomeShell> {
             child: IndexedStack(index: _tab, children: pages),
           ),
           if (phones.activeAlerts.isNotEmpty)
-            Positioned(left: 0, right: 0, top: 0, child: SafeArea(bottom: false, child: AlertBanner(phones: phones))),
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: SafeArea(bottom: false, child: AlertBanner(phones: phones)),
+            ),
           Positioned(
             left: 12,
             right: 12,
@@ -140,42 +161,44 @@ class _TabBar extends StatelessWidget {
         radius: height / 2,
         child: SizedBox(
           height: height,
-          child: LayoutBuilder(builder: (context, c) {
-            final w = (c.maxWidth - 12) / _items.length;
-            return Stack(
-              children: [
-                AnimatedPositioned(
-                  duration: reduce ? Duration.zero : const Duration(milliseconds: 380),
-                  curve: Curves.easeOutBack,
-                  left: 6 + w * index,
-                  top: 6,
-                  width: w,
-                  height: height - 12,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular((height - 12) / 2),
-                      color: t.dark ? Colors.white.withValues(alpha: 0.10) : UpTokens.accent.withValues(alpha: 0.12),
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final w = (c.maxWidth - 12) / _items.length;
+              return Stack(
+                children: [
+                  AnimatedPositioned(
+                    duration: reduce ? Duration.zero : const Duration(milliseconds: 380),
+                    curve: Curves.easeOutBack,
+                    left: 6 + w * index,
+                    top: 6,
+                    width: w,
+                    height: height - 12,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular((height - 12) / 2),
+                        color: t.dark ? Colors.white.withValues(alpha: 0.10) : UpTokens.accent.withValues(alpha: 0.12),
+                      ),
                     ),
                   ),
-                ),
-                Row(
-                  children: [
-                    const SizedBox(width: 6),
-                    for (var i = 0; i < _items.length; i++)
-                      SizedBox(
-                        width: w,
-                        child: _TabButton(
-                          item: _items[i],
-                          selected: i == index,
-                          badge: i == 0 ? unread : (i == 3 && update ? 1 : 0),
-                          onTap: () => onSelect(i),
+                  Row(
+                    children: [
+                      const SizedBox(width: 6),
+                      for (var i = 0; i < _items.length; i++)
+                        SizedBox(
+                          width: w,
+                          child: _TabButton(
+                            item: _items[i],
+                            selected: i == index,
+                            badge: i == 0 ? unread : (i == 3 && update ? 1 : 0),
+                            onTap: () => onSelect(i),
+                          ),
                         ),
-                      ),
-                  ],
-                ),
-              ],
-            );
-          }),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -216,8 +239,10 @@ class _TabButton extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 2),
-            Text(item.label,
-                style: TextStyle(fontSize: 11, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: color)),
+            Text(
+              item.label,
+              style: TextStyle(fontSize: 11, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: color),
+            ),
           ],
         ),
       ),
@@ -237,8 +262,8 @@ class OffBanner extends StatelessWidget {
     final text = busy
         ? 'Activation…'
         : p.error != null
-            ? p.error!
-            : 'UpChat est éteint · toucher pour activer';
+        ? p.error!
+        : 'UpChat est éteint · toucher pour activer';
     return Padding(
       key: const Key('off-banner'),
       padding: const EdgeInsets.only(bottom: 8),
@@ -264,10 +289,12 @@ class OffBanner extends StatelessWidget {
                   const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 18),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(text,
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
+                  child: Text(
+                    text,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
             ),
