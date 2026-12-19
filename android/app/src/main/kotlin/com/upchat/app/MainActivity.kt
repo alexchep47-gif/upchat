@@ -182,10 +182,86 @@ class MainActivity : FlutterActivity() {
             ?: return "Fichier de mise à jour illisible."
         if (update.packageName != packageName) return "Ce fichier n’est pas UpChat."
         val installed = packageManager.getPackageInfo(packageName, flags)
-        val newSigners = update.signingInfo?.apkContentsSigners?.toSet().orEmpty()
-        val ourSigners = installed.signingInfo?.apkContentsSigners?.toSet().orEmpty()
-        if (newSigners.isEmpty() || newSigners != ourSigners) return "Signature différente : mise à jour refusée."
+        val ours = installed.signingInfo?.apkContentsSigners.orEmpty().map { sha256(it.toByteArray()) }.toSet()
+        // Before Android 13, Android often leaves the signature of a downloaded
+        // file empty: read the certificate from the file itself then.
+        val theirs = update.signingInfo?.apkContentsSigners.orEmpty().map { sha256(it.toByteArray()) }.toSet()
+            .ifEmpty { ApkCertificates.read(file) }
+        // Unreadable here: Android's installer checks the signature anyway and
+        // refuses an update signed by another key.
+        if (theirs.isNotEmpty() && ours.isNotEmpty() && theirs != ours) return "Signature différente : mise à jour refusée."
         if (update.longVersionCode <= installed.longVersionCode) return "Cette version est déjà installée."
         return null
+    }
+}
+
+private fun sha256(bytes: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+/** Certificates of an APK's v2/v3 signature block (SHA-256 of each signer's certificate). */
+internal object ApkCertificates {
+    private const val V2 = 0x7109871a
+    private const val V3 = -0xfac9740 // 0xf05368c0
+
+    fun read(file: File): Set<String> = try {
+        java.io.RandomAccessFile(file, "r").use { f -> parse(f) }
+    } catch (_: Exception) {
+        emptySet()
+    }
+
+    private fun le(b: ByteArray, o: Int) = java.nio.ByteBuffer.wrap(b, o, b.size - o).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+
+    private fun parse(f: java.io.RandomAccessFile): Set<String> {
+        // End of central directory: last 22..65557 bytes.
+        val tailLen = minOf(f.length(), 65557L).toInt()
+        val tail = ByteArray(tailLen)
+        f.seek(f.length() - tailLen)
+        f.readFully(tail)
+        var eocd = -1
+        for (i in tailLen - 22 downTo 0) {
+            if (tail[i] == 0x50.toByte() && tail[i + 1] == 0x4b.toByte() && tail[i + 2] == 5.toByte() && tail[i + 3] == 6.toByte()) {
+                eocd = i; break
+            }
+        }
+        if (eocd < 0) return emptySet()
+        val cdOffset = le(tail, eocd + 16).int.toLong() and 0xffffffffL
+        val footer = ByteArray(24)
+        f.seek(cdOffset - 24)
+        f.readFully(footer)
+        if (String(footer, 8, 16, Charsets.US_ASCII) != "APK Sig Block 42") return emptySet()
+        val size = le(footer, 0).long
+        val block = ByteArray((size - 24).toInt())
+        f.seek(cdOffset - size)
+        f.readFully(block)
+        val buf = le(block, 0)
+        val found = HashMap<Int, ByteArray>()
+        while (buf.remaining() >= 12) {
+            val len = buf.long.toInt()
+            val id = buf.int
+            val value = ByteArray(len - 4)
+            buf.get(value)
+            found[id] = value
+        }
+        val value = found[V2] ?: found[V3] ?: return emptySet()
+        val out = HashSet<String>()
+        val signers = lengthPrefixed(le(value, 0))
+        while (signers.remaining() > 0) {
+            val signer = lengthPrefixed(signers)
+            val signedData = lengthPrefixed(signer)
+            lengthPrefixed(signedData) // digests
+            val certs = lengthPrefixed(signedData)
+            val cert = ByteArray(certs.int)
+            certs.get(cert)
+            out.add(sha256(cert))
+        }
+        return out
+    }
+
+    private fun lengthPrefixed(b: java.nio.ByteBuffer): java.nio.ByteBuffer {
+        val n = b.int
+        val slice = b.slice().order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        slice.limit(n)
+        b.position(b.position() + n)
+        return slice
     }
 }
