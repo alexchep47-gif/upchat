@@ -70,4 +70,6 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     // FileProvider: hands a verified update to Android's installer.
     implementation("androidx.core:core:1.13.1")
+    // Day/night launch and window themes (res/values*/styles.xml).
+    implementation("androidx.appcompat:appcompat:1.7.0")
 }
