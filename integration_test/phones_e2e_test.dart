@@ -148,7 +148,10 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const Key('phone-send')));
     await until(tester, () => find.text('Privé reçu : secret $tag').evaluate().isNotEmpty, 'réponse privée de Bruno');
-    expect(p.hasSession(bruno.id), isTrue);
+    // Encrypted end to end (Noise session, or sealed for him alone): only
+    // he could answer it, and the answer comes back private.
+    expect(p.thread(bruno.id).where((m) => !m.mine && m.text == 'Privé reçu : secret $tag'), hasLength(1));
+    expect(p.messages.where((m) => m.text.contains('secret $tag')), isEmpty, reason: 'jamais dans le salon public');
     await shot(tester, 'e2e-6-prive');
 
     // 7. Update notification.
