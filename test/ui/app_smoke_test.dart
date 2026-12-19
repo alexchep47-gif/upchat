@@ -71,7 +71,7 @@ void main() {
     expect(find.byKey(const Key('identity-card')), findsOneWidget);
     expect(find.byKey(const Key('way-wifi')), findsOneWidget);
     expect(find.textContaining('adio'), findsNothing);
-    await tester.scrollUntilVisible(find.byKey(const Key('relay-toggle')), 200);
+    await tester.scrollUntilVisible(find.byKey(const Key('relay-toggle')), 200, scrollable: _page);
     expect(find.byKey(const Key('relay-toggle')), findsOneWidget);
   });
 
@@ -79,7 +79,7 @@ void main() {
     await boot(tester);
     await tester.tap(find.byKey(const Key('tab-settings')));
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.scrollUntilVisible(find.byKey(const Key('address-add')), 200);
+    await tester.scrollUntilVisible(find.byKey(const Key('address-add')), 200, scrollable: _page);
     await tester.tap(find.byKey(const Key('address-add')));
     await tester.pump(const Duration(milliseconds: 500));
     await tester.enterText(find.byKey(const Key('address-input')), 'pas une adresse:99:1');
@@ -133,3 +133,6 @@ void main() {
     });
   });
 }
+
+/// The page's own (vertical) scroll view, not the horizontal lists in it.
+final _page = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;

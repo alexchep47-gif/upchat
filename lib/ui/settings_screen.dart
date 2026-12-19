@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../app/sos.dart';
 import '../app/theme_mode.dart';
 import '../phone_mesh/phone_mesh_controller.dart';
 import '../platform/background.dart';
@@ -13,6 +14,7 @@ import 'activate.dart';
 import 'design/glass.dart';
 import 'design/widgets.dart';
 import 'theme.dart';
+import 'settings_more.dart';
 import 'update_row.dart';
 
 /// Everything about this phone: name, how it reaches the others
@@ -33,8 +35,11 @@ class SettingsScreen extends StatelessWidget {
           if (PhoneMeshController.hasWifi && p.useWifi) _AddressesGroup(p: p),
           _RelayGroup(p: p),
           _PositionGroup(p: p),
+          if (SosController.instance != null) SosSettingsGroup(sos: SosController.instance!),
+          const InviteGroup(),
           const BackgroundGroup(),
           const AppearanceGroup(),
+          const WallpaperGroup(),
           _AppGroup(p: p),
           _WipeGroup(p: p),
           const SizedBox(height: 12),
@@ -95,7 +100,7 @@ class _IdentityCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Avatar(label: p.nickname.isEmpty ? '?' : p.nickname.substring(0, 1).toUpperCase(), seed: p.myId.hashCode, size: 52),
+                MyAvatarButton(p: p),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Pressable(

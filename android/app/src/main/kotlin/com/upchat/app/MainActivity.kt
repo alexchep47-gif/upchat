@@ -29,11 +29,20 @@ class MainActivity : FlutterActivity() {
     override fun provideFlutterEngine(context: Context): FlutterEngine = UpChatEngine.get(context)
     override fun shouldDestroyEngineWithHost(): Boolean = false
 
+    private var safety: SafetyChannel? = null
+
+    // Results of the contact picker and of the lock permission screen.
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (safety?.onActivityResult(requestCode, resultCode, data) == true) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     private val debuggable get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         PhoneMeshBle.register(flutterEngine.dartExecutor.binaryMessenger, this)
+        safety = SafetyChannel(this).also { it.register(flutterEngine.dartExecutor.binaryMessenger) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "upchat/platform")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

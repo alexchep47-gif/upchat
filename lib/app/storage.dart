@@ -10,8 +10,13 @@ import '../phone_mesh/phone_mesh.dart' show AudioStore;
 /// Keystore-backed secure storage; nothing leaves the phone except to the
 /// phones around.
 class LocalStore implements AudioStore {
-  LocalStore._();
+  LocalStore._([this._prefix = '']);
   static final LocalStore instance = LocalStore._();
+
+  /// Another store beside the app's (several phones in one test).
+  @visibleForTesting
+  factory LocalStore.forTest(String prefix) => LocalStore._(prefix);
+  final String _prefix;
 
   static const _keyBase = 'upchat_hive_key_v2';
 
@@ -25,8 +30,8 @@ class LocalStore implements AudioStore {
   static bool memoryOnly = false;
 
   Future<Box<dynamic>> _open(String name) => memoryOnly
-      ? Hive.openBox<dynamic>('$namespace$name', bytes: Uint8List(0))
-      : Hive.openBox<dynamic>('$namespace$name', encryptionCipher: _cipher);
+      ? Hive.openBox<dynamic>('$namespace$_prefix$name', bytes: Uint8List(0))
+      : Hive.openBox<dynamic>('$namespace$_prefix$name', encryptionCipher: _cipher);
   late HiveAesCipher _cipher;
   Box<dynamic>? _settings;
   Box<dynamic>? _voice;
@@ -85,11 +90,15 @@ class LocalStore implements AudioStore {
     return null;
   }
 
-  /// Keeps only the sounds of [keep] (messages still in the history).
-  Future<void> pruneVoice(Set<String> keep) async {
+  /// Keeps only the sounds and photos of [keep] (messages still in the
+  /// history) and the keys starting with [keepPrefixes] (pictures, alerts).
+  Future<void> pruneVoice(Set<String> keep, {List<String> keepPrefixes = const []}) async {
     final box = _voice;
     if (box == null) return;
-    final doomed = [for (final k in box.keys) if (!keep.contains(k)) k];
+    final doomed = [
+      for (final k in box.keys)
+        if (!keep.contains(k) && !keepPrefixes.any((p) => '$k'.startsWith(p))) k,
+    ];
     if (doomed.isNotEmpty) await box.deleteAll(doomed);
   }
 

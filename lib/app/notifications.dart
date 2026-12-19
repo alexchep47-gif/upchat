@@ -13,6 +13,11 @@ class MessageNotifier {
 
   static const updatePayload = 'update';
 
+  /// Payload of a distress alert: `sos:<id>`.
+  static String sosPayload(String id) => 'sos:$id';
+
+  static const _sosChannelId = 'sos';
+
   static const _channel = AndroidNotificationDetails(
     'messages',
     'Messages',
@@ -93,6 +98,41 @@ class MessageNotifier {
         body: 'Touche pour l’installer.',
         notificationDetails: const NotificationDetails(android: _updateChannel),
         payload: updatePayload,
+      );
+    } catch (_) {}
+  }
+
+  /// A distress alert: who, where, battery, and the photo when it came.
+  Future<void> showSos({
+    required String id,
+    required String title,
+    required String body,
+    Uint8List? photo,
+    bool cancelled = false,
+  }) async {
+    if (!_ready) return;
+    final style = photo == null
+        ? BigTextStyleInformation(body)
+        : BigPictureStyleInformation(ByteArrayAndroidBitmap(photo), contentTitle: title, summaryText: body, largeIcon: ByteArrayAndroidBitmap(photo));
+    try {
+      await _plugin.show(
+        id: _idFor(sosPayload(id)),
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            _sosChannelId,
+            'Alertes SOS',
+            channelDescription: 'Une personne proche ou lointaine demande de l’aide',
+            importance: cancelled ? Importance.defaultImportance : Importance.max,
+            priority: cancelled ? Priority.defaultPriority : Priority.max,
+            category: AndroidNotificationCategory.alarm,
+            styleInformation: style,
+            onlyAlertOnce: cancelled,
+            ticker: title,
+          ),
+        ),
+        payload: sosPayload(id),
       );
     } catch (_) {}
   }

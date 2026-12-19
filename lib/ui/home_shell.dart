@@ -12,6 +12,7 @@ import 'map_screen.dart';
 import 'peers_screen.dart';
 import 'phone_chat_screen.dart';
 import 'settings_screen.dart';
+import 'sos_screen.dart';
 import 'theme.dart';
 import 'update_row.dart';
 
@@ -47,6 +48,10 @@ class _HomeShellState extends State<HomeShell> {
       if (info != null && info.isNewer) showUpdateSheet(context, info);
       return;
     }
+    if (payload.startsWith('sos:')) {
+      openAlert(nav, context.read<PhoneMeshController>(), payload.substring(4));
+      return;
+    }
     const prefix = PhoneMeshController.conversation;
     if (!payload.startsWith(prefix)) return;
     final phones = context.read<PhoneMeshController>();
@@ -72,6 +77,8 @@ class _HomeShellState extends State<HomeShell> {
             data: mq.copyWith(padding: pageInsets, viewPadding: pageInsets),
             child: IndexedStack(index: _tab, children: pages),
           ),
+          if (phones.activeAlerts.isNotEmpty)
+            Positioned(left: 0, right: 0, top: 0, child: SafeArea(bottom: false, child: AlertBanner(phones: phones))),
           Positioned(
             left: 12,
             right: 12,

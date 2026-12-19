@@ -11,16 +11,18 @@ import 'dart:typed_data';
 ///  - 0x05 duration in milliseconds (4 bytes), 2-byte length
 ///  - 0x06 message id (UTF-8), 2-byte length: private messages, for the
 ///    delivery and read receipts
+///  - 0x07 text (UTF-8), 2-byte length: a photo's caption
 ///
 /// Unknown fields are skipped, so later versions can add some.
 class FilePacket {
-  FilePacket({required this.name, required this.mime, required this.content, this.durationMs = 0, this.id});
+  FilePacket({required this.name, required this.mime, required this.content, this.durationMs = 0, this.id, this.text});
 
   final String name;
   final String mime;
   final Uint8List content;
   final int durationMs;
   final String? id;
+  final String? text;
 
   static const _name = 0x01;
   static const _size = 0x02;
@@ -28,6 +30,7 @@ class FilePacket {
   static const _content = 0x04;
   static const _duration = 0x05;
   static const _id = 0x06;
+  static const _text = 0x07;
 
   /// Largest content sent: about 19 s of voice at 20 kbit/s.
   static const maxContent = 48000;
@@ -52,6 +55,11 @@ class FilePacket {
     short(_mime, mimeBytes);
     if (durationMs > 0) short(_duration, u32(durationMs));
     if (id != null) short(_id, utf8.encode(id!));
+    if (text != null && text!.isNotEmpty) {
+      final t = utf8.encode(text!);
+      if (t.length > 0xFFFF) return null;
+      short(_text, t);
+    }
     b
       ..addByte(_content)
       ..add(u32(content.length))
@@ -67,6 +75,7 @@ class FilePacket {
     int? size;
     var duration = 0;
     String? id;
+    String? text;
     int u32(Uint8List v, int at) => v[at] << 24 | v[at + 1] << 16 | v[at + 2] << 8 | v[at + 3];
     while (o < data.length) {
       if (data.length - o < 3) return null;
@@ -96,6 +105,8 @@ class FilePacket {
           if (len == 4) duration = u32(value, 0);
         case _id:
           id = utf8.decode(value, allowMalformed: true);
+        case _text:
+          text = utf8.decode(value, allowMalformed: true);
         default:
           break; // A field from a later version.
       }
@@ -103,6 +114,6 @@ class FilePacket {
     if (name == null || mime == null || content == null) return null;
     if (content.length > maxContent) return null;
     if (size != null && size != content.length) return null;
-    return FilePacket(name: name, mime: mime, content: content, durationMs: duration, id: id);
+    return FilePacket(name: name, mime: mime, content: content, durationMs: duration, id: id, text: text);
   }
 }

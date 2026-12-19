@@ -3,6 +3,8 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- Bluetooth Low Energy : trouver les téléphones proches et s'y relier (Android 12+). -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
@@ -19,6 +21,13 @@
 
     <!-- Messages vocaux : enregistrés seulement pendant l'appui sur le micro. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- SOS : photo prise au déclenchement ; photos dans les discussions ; appels vidéo. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- SOS : SMS aux numéros d'urgence choisis, si aucun téléphone n'est à portée. -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Appels vocaux et vidéo sur le même Wi-Fi : haut-parleur, écouteurs. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- Téléphones sur le même Wi-Fi ou point d'accès (réseau local), fonds de carte, mises à jour. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -65,6 +74,19 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- SOS : verrouiller l'écran 10 s après l'alerte, si l'utilisateur l'a permis. -->
+        <receiver
+            android:name=".SosAdminReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/sos_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name=".UpdateFileProvider"
             android:authorities="${applicationId}.updates"
@@ -81,6 +103,17 @@
     </application>
 
     <queries>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.PICK" />
+            <data android:mimeType="vnd.android.cursor.dir/phone_v2" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
             <data android:mimeType="text/plain" />

@@ -2,4 +2,6 @@
 <paths>
     <!-- Only the folder where verified updates are downloaded. -->
     <cache-path name="updates" path="updates/" />
+    <!-- A copy of UpChat itself, to invite friends (sent by Bluetooth, Quick Share…). -->
+    <cache-path name="share" path="share/" />
 </paths>

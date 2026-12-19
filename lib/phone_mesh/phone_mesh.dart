@@ -12,6 +12,7 @@ import 'identity.dart';
 import 'mesh_packet.dart';
 import 'noise.dart';
 import 'private_payload.dart';
+import 'rich.dart';
 import 'sealed.dart';
 
 /// Moves raw packets between this phone and the phones it reaches directly
@@ -158,7 +159,10 @@ class PhoneMessage {
     this.peerName,
     this.status = PrivateStatus.sending,
     this.voice,
-  });
+    this.photo,
+    this.contact,
+    Map<String, String>? reactions,
+  }) : reactions = reactions ?? {};
   final String id;
   final String from;
   final String nickname;
@@ -181,10 +185,25 @@ class PhoneMessage {
   /// A voice message (then [text] is empty).
   final VoiceNote? voice;
 
+  /// A photo (then [text] is its caption, maybe empty).
+  final PhotoNote? photo;
+
+  /// A contact sent.
+  final ContactCard? contact;
+
+  /// Reactions: the emoji of each phone that reacted (by phone id).
+  final Map<String, String> reactions;
+
   bool get isPrivate => peer != null;
 
   /// One line for lists and notifications.
-  String get preview => voice == null ? text : 'Message vocal (${formatDuration(voice!.durationMs)})';
+  String get preview => voice != null
+      ? 'Message vocal (${formatDuration(voice!.durationMs)})'
+      : photo != null
+          ? (text.isEmpty ? 'Photo' : 'Photo · $text')
+          : contact != null
+              ? 'Contact : ${contact!.name}'
+              : text;
 
   Map<String, Object?> toJson() => {
         'id': id,
@@ -198,6 +217,9 @@ class PhoneMessage {
         if (peerName != null) 'peerName': peerName,
         if (peer != null) 'status': status,
         if (voice != null) 'voice': voice!.toJson(),
+        if (photo != null) 'photo': photo!.toJson(),
+        if (contact != null) 'contact': contact!.toJson(),
+        if (reactions.isNotEmpty) 'react': reactions,
       };
 
   static PhoneMessage? fromJson(Object? j) {
@@ -215,6 +237,13 @@ class PhoneMessage {
         peerName: j['peerName'] as String?,
         status: (j['status'] as int?) ?? PrivateStatus.sending,
         voice: VoiceNote.fromJson(j['voice']),
+        photo: PhotoNote.fromJson(j['photo']),
+        contact: ContactCard.fromJson(j['contact']),
+        reactions: {
+          if (j['react'] case final Map r)
+            for (final e in r.entries)
+              if (e.key is String && e.value is String) e.key as String: e.value as String,
+        },
       );
     } catch (_) {
       return null;
@@ -268,10 +297,14 @@ class PhoneMesh extends ChangeNotifier {
     this.onSave,
     this.onPeersChanged,
     this.onStoreChanged,
+    this.onPlacesChanged,
+    this.onAlertsChanged,
     AudioStore? audio,
     List<PhoneMessage> history = const [],
     List<MeshPeer> knownPeers = const [],
     List<StoredPacket> stored = const [],
+    List<Place> places = const [],
+    List<SosAlert> alerts = const [],
     Random? random,
   })  : audio = audio ?? MemoryAudioStore(),
         _random = random ?? Random.secure() {
@@ -280,6 +313,12 @@ class PhoneMesh extends ChangeNotifier {
       peers[p.id] = p;
     }
     _stored.addAll(stored);
+    for (final pl in places) {
+      this.places[_placeKey(pl.author, pl.id)] = pl;
+    }
+    for (final a in alerts) {
+      this.alerts[a.id] = a;
+    }
   }
 
   final MeshIdentity identity;
@@ -294,6 +333,12 @@ class PhoneMesh extends ChangeNotifier {
 
   /// Called when the packets kept for others change.
   final void Function(List<StoredPacket>)? onStoreChanged;
+
+  /// Called when the places on the map change.
+  final void Function(List<Place>)? onPlacesChanged;
+
+  /// Called when the distress alerts change.
+  final void Function(List<SosAlert>)? onAlertsChanged;
   final Random _random;
 
   /// Keep and hand over the sealed messages of other phones.
@@ -314,6 +359,29 @@ class PhoneMesh extends ChangeNotifier {
   /// This phone's own shared position, if sharing.
   PeerPosition? myPosition;
 
+  /// Places on the map, by "author/id".
+  final Map<String, Place> places = {};
+
+  /// Distress alerts heard (and this phone's own), by id.
+  final Map<String, SosAlert> alerts = {};
+
+  /// The packets of the active alerts, handed to each phone that comes in
+  /// reach (alerts are relayed in clear, by everyone).
+  final _alertPackets = <String, List<Uint8List>>{};
+
+  /// The last announcement of each phone with an active alert: handed over
+  /// first, so a phone that never met the author can check its signature.
+  final _authorAnnounces = <String, Uint8List>{};
+  final _lastAnnounces = <String, Uint8List>{};
+
+  /// This phone's profile picture (small JPEG), shown to the others.
+  Uint8List? myAvatar;
+
+  /// Bumped when a phone's picture changes (to redraw).
+  final Map<String, int> avatarStamps = {};
+  int _announces = 0;
+  final _alertCtrl = StreamController<SosAlert>.broadcast();
+
   // Private conversations: one Noise session per phone.
   final _sessions = <String, NoiseSession>{};
   final _handshakes = <String, NoiseHandshake>{};
@@ -329,6 +397,13 @@ class PhoneMesh extends ChangeNotifier {
 
   /// Each message from another phone, as it arrives.
   Stream<PhoneMessage> get received => _messageCtrl.stream;
+
+  /// Each distress alert from another phone, as it arrives or changes
+  /// (photo, recording, cancelled).
+  Stream<SosAlert> get alertsReceived => _alertCtrl.stream;
+
+  static String _placeKey(String author, String id) => '$author/$id';
+  static String avatarKey(String peer) => 'avatar:$peer';
 
   String get myId => identity.peerHex;
 
@@ -352,8 +427,8 @@ class PhoneMesh extends ChangeNotifier {
       final more = n > directLinks;
       directLinks = n;
       notifyListeners();
-      // Say hello to a new neighbour right away.
-      if (more) unawaited(announce());
+      // Say hello to a new neighbour right away, with what it may lack.
+      if (more) unawaited(_greet());
     });
     try {
       await transport.start(identity.peerId);
@@ -400,6 +475,418 @@ class PhoneMesh extends ChangeNotifier {
     await _sendNew(PacketType.announce, identity.announcement().encode()!);
     final pos = myPosition;
     if (pos != null) await _sendNew(PacketType.location, pos.encode());
+    // The picture every few minutes, for phones that came by relays.
+    if (_announces++ % 10 == 0) await _sendAvatar();
+  }
+
+  /// A new neighbour: hello, picture, this phone's places and the active
+  /// distress alerts.
+  Future<void> _greet() async {
+    await announce();
+    if (_announces % 10 != 1) await _sendAvatar();
+    for (final pl in places.values.where((p) => p.author == myId && !p.deleted).toList()) {
+      await _broadcastFile(FilePacket(name: 'place.json', mime: RichMime.place, content: RichMime.json(pl.toWire())));
+    }
+    _alertPackets.removeWhere((id, _) => !(alerts[id]?.active ?? false));
+    final authors = {for (final id in _alertPackets.keys) alerts[id]!.from}..remove(myId);
+    for (final who in authors) {
+      final bytes = _authorAnnounces[who];
+      final p = bytes == null ? null : MeshPacket.decode(bytes);
+      if (p != null) await _send(p);
+    }
+    for (final list in _alertPackets.values.toList()) {
+      for (final bytes in list) {
+        final p = MeshPacket.decode(bytes);
+        if (p != null) await _send(p);
+      }
+    }
+  }
+
+  Future<void> _sendAvatar() async {
+    final a = myAvatar;
+    if (a == null || !running) return;
+    await _broadcastFile(FilePacket(name: 'avatar.jpg', mime: RichMime.avatar, content: a));
+  }
+
+  /// Sets (or removes) this phone's picture and shows it to the phones
+  /// around.
+  Future<void> setAvatar(Uint8List? jpeg) async {
+    if (jpeg != null && jpeg.length > 16000) throw ArgumentError('photo de profil trop lourde');
+    myAvatar = jpeg;
+    if (jpeg != null) await audio.put(avatarKey(myId), jpeg);
+    avatarStamps[myId] = (avatarStamps[myId] ?? 0) + 1;
+    notifyListeners();
+    await _sendAvatar();
+  }
+
+  /// Signs and sends a file to everyone; returns its packet.
+  Future<MeshPacket?> _broadcastFile(FilePacket f) async {
+    final data = f.encode();
+    if (data == null) throw ArgumentError('fichier trop lourd');
+    if (!running) return null;
+    final p = await identity.signed(_packet(PacketType.fileTransfer, data, recipient: broadcastId));
+    _markSeen(p);
+    await _send(p);
+    return p;
+  }
+
+  // ---- photos, contacts, reactions --------------------------------------------
+
+  /// Sends a photo (JPEG, at most [FilePacket.maxContent] bytes) to
+  /// everyone, or to [peer] only (encrypted end to end).
+  Future<PhoneMessage> sendPhoto(Uint8List jpeg, {String caption = '', int width = 0, int height = 0, String? peer}) async {
+    if (jpeg.length > FilePacket.maxContent) throw ArgumentError('photo trop lourde');
+    final note = PhotoNote(size: jpeg.length, width: width, height: height);
+    final text = caption.trim();
+    if (peer != null) {
+      final m = _mine(peer: peer, text: text, photo: note);
+      await audio.put(m.id, jpeg);
+      _add(m);
+      await _deliverOrWait(m);
+      return m;
+    }
+    final file = FilePacket(name: 'photo.jpg', mime: RichMime.photo, content: jpeg, text: text);
+    final data = file.encode()!;
+    final p = await identity.signed(_packet(PacketType.fileTransfer, data, recipient: broadcastId));
+    _markSeen(p);
+    final m = PhoneMessage(id: _key(p), from: myId, nickname: identity.nickname, text: text, time: DateTime.now(), mine: true, photo: note);
+    await audio.put(m.id, jpeg);
+    _add(m);
+    await _send(p);
+    return m;
+  }
+
+  /// Sends a contact to everyone, or to [peer] only.
+  Future<PhoneMessage> sendContact(ContactCard card, {String? peer}) async {
+    if (peer != null) {
+      final m = _mine(peer: peer, contact: card);
+      _add(m);
+      await _deliverOrWait(m);
+      return m;
+    }
+    final data = FilePacket(name: 'contact.json', mime: RichMime.contact, content: RichMime.json(card.toJson())).encode()!;
+    final p = await identity.signed(_packet(PacketType.fileTransfer, data, recipient: broadcastId));
+    _markSeen(p);
+    final m = PhoneMessage(id: _key(p), from: myId, nickname: identity.nickname, text: '', time: DateTime.now(), mine: true, contact: card);
+    _add(m);
+    await _send(p);
+    return m;
+  }
+
+  PhoneMessage _mine({required String peer, String text = '', PhotoNote? photo, ContactCard? contact}) => PhoneMessage(
+        id: newMessageId(_random),
+        from: myId,
+        nickname: identity.nickname,
+        text: text,
+        time: DateTime.now(),
+        mine: true,
+        peer: peer,
+        peerName: peers[peer]?.nickname,
+        photo: photo,
+        contact: contact,
+      );
+
+  /// Reacts to [m] with [emoji] (null removes this phone's reaction).
+  Future<void> react(PhoneMessage m, String? emoji) async {
+    if (emoji == null) {
+      m.reactions.remove(myId);
+    } else {
+      m.reactions[myId] = emoji;
+    }
+    _save();
+    final body = RichMime.json({'m': m.id, 'e': ?emoji});
+    if (m.peer != null) {
+      final f = FilePacket(name: 'reaction.json', mime: RichMime.reaction, content: body, id: newMessageId(_random)).encode()!;
+      await _sendPrivatePayload(m.peer!, NoisePayloadType.fileTransfer, f);
+    } else {
+      await _broadcastFile(FilePacket(name: 'reaction.json', mime: RichMime.reaction, content: body));
+    }
+  }
+
+  void _applyReaction(String by, Map<String, Object?> j, {String? peer}) {
+    final id = j['m'];
+    final e = j['e'];
+    if (id is! String) return;
+    for (final m in messages) {
+      if (m.id != id || m.peer != peer) continue;
+      if (e is String && reactionEmojis.contains(e)) {
+        m.reactions[by] = e;
+      } else {
+        m.reactions.remove(by);
+      }
+      _save();
+      return;
+    }
+  }
+
+  // ---- places on the map -----------------------------------------------------
+
+  /// Puts a place on the map and shares it with everyone.
+  Future<Place> addPlace({required String category, required String name, String note = '', required double latitude, required double longitude}) async {
+    final pl = Place(
+      id: newMessageId(_random),
+      author: myId,
+      authorName: identity.nickname,
+      category: PlaceCategory.of(category).id,
+      name: name.trim(),
+      note: note.trim(),
+      latitude: latitude,
+      longitude: longitude,
+      time: DateTime.now(),
+    );
+    places[_placeKey(myId, pl.id)] = pl;
+    _placesChanged();
+    await _broadcastFile(FilePacket(name: 'place.json', mime: RichMime.place, content: RichMime.json(pl.toWire())));
+    return pl;
+  }
+
+  /// Removes one of this phone's places, for everyone.
+  Future<void> deletePlace(Place pl) async {
+    if (pl.author != myId) {
+      // Someone else's: hidden here only.
+      places.remove(_placeKey(pl.author, pl.id));
+      _placesChanged();
+      return;
+    }
+    pl.deleted = true;
+    _placesChanged();
+    await _broadcastFile(FilePacket(name: 'place.json', mime: RichMime.place, content: RichMime.json(pl.toWire())));
+  }
+
+  void _placesChanged() {
+    onPlacesChanged?.call(places.values.toList());
+    notifyListeners();
+  }
+
+  // ---- distress alerts ---------------------------------------------------------
+
+  /// Sends a distress alert to everyone (in clear, relayed by every phone
+  /// and handed to those that come in reach later).
+  Future<SosAlert> sendSos({double? latitude, double? longitude, int? accuracy, int? battery}) async {
+    final a = SosAlert(
+      id: newMessageId(_random),
+      from: myId,
+      name: identity.nickname,
+      time: DateTime.now(),
+      latitude: latitude,
+      longitude: longitude,
+      accuracy: accuracy,
+      battery: battery,
+    );
+    alerts[a.id] = a;
+    _alertsChanged();
+    await _sendAlertFile(a.id, FilePacket(name: 'sos.json', mime: RichMime.sos, content: RichMime.json(a.toWire())));
+    return a;
+  }
+
+  /// Newer position or battery for this phone's alert.
+  Future<void> updateSos(SosAlert a, {double? latitude, double? longitude, int? accuracy, int? battery}) async {
+    a
+      ..latitude = latitude ?? a.latitude
+      ..longitude = longitude ?? a.longitude
+      ..accuracy = accuracy ?? a.accuracy
+      ..battery = battery ?? a.battery;
+    _alertsChanged();
+    await _sendAlertFile(a.id, FilePacket(name: 'sos.json', mime: RichMime.sos, content: RichMime.json(a.toWire())));
+  }
+
+  /// The photo taken when the alert started.
+  Future<void> sendSosPhoto(SosAlert a, Uint8List jpeg) async {
+    if (jpeg.length > FilePacket.maxContent) throw ArgumentError('photo trop lourde');
+    await audio.put(SosAlert.photoKey(a.id), jpeg);
+    a.hasPhoto = true;
+    _alertsChanged();
+    await _sendAlertFile(a.id, FilePacket(name: RichMime.sosPhotoName, mime: RichMime.photo, content: jpeg, id: a.id));
+  }
+
+  /// The recording made when the alert started.
+  Future<void> sendSosVoice(SosAlert a, Uint8List sound, {required String mime, required int durationMs}) async {
+    if (sound.length > FilePacket.maxContent) throw ArgumentError('enregistrement trop long');
+    await audio.put(SosAlert.voiceKey(a.id), sound);
+    a
+      ..hasVoice = true
+      ..voiceMs = durationMs
+      ..voiceMime = mime;
+    _alertsChanged();
+    await _sendAlertFile(
+        a.id, FilePacket(name: '${RichMime.sosVoicePrefix}${_voiceName(mime)}', mime: mime, content: sound, durationMs: durationMs, id: a.id));
+  }
+
+  /// "I'm fine": cancels this phone's alert for everyone.
+  Future<void> cancelSos(SosAlert a) async {
+    a.cancelled = true;
+    _alertsChanged();
+    _alertPackets.remove(a.id);
+    await _broadcastFile(FilePacket(name: 'sos.json', mime: RichMime.sos, content: RichMime.json(a.toWire())));
+  }
+
+  /// An alert that came another way (Internet), shown like the others.
+  Future<void> addAlertFromElsewhere(SosAlert a, {Uint8List? photo, Uint8List? voice}) async {
+    if (a.from == myId) return;
+    final known = alerts[a.id];
+    if (known != null && known.cancelled) return;
+    if (photo != null) {
+      await audio.put(SosAlert.photoKey(a.id), photo);
+      a.hasPhoto = true;
+    }
+    if (voice != null) {
+      await audio.put(SosAlert.voiceKey(a.id), voice);
+      a.hasVoice = true;
+    }
+    if (known != null) {
+      a
+        ..hasPhoto = a.hasPhoto || known.hasPhoto
+        ..hasVoice = a.hasVoice || known.hasVoice
+        ..hops = known.hops
+        ..viaInternet = known.viaInternet && a.viaInternet;
+    }
+    alerts[a.id] = a;
+    _alertsChanged();
+    _alertCtrl.add(a);
+  }
+
+  Future<void> _sendAlertFile(String id, FilePacket f) async {
+    final p = await _broadcastFile(f);
+    if (p != null) _alertPackets.putIfAbsent(id, () => []).add(p.copyWith(ttl: maxTtl).encode(padding: false)!);
+  }
+
+  void _alertsChanged() {
+    onAlertsChanged?.call(alerts.values.toList());
+    notifyListeners();
+  }
+
+  /// A file everyone can see (signed by [peer]).
+  Future<void> _onPublicFile(MeshPeer peer, FilePacket f, MeshPacket p) async {
+    final time = DateTime.fromMillisecondsSinceEpoch(p.timestamp);
+    final hops = maxTtl - p.ttl;
+    switch (f.mime) {
+      case RichMime.avatar:
+        if (f.content.length > 16000) return;
+        await audio.put(avatarKey(peer.id), f.content);
+        avatarStamps[peer.id] = (avatarStamps[peer.id] ?? 0) + 1;
+        notifyListeners();
+      case RichMime.reaction:
+        final j = RichMime.parse(f.content);
+        if (j != null) _applyReaction(peer.id, j);
+      case RichMime.place:
+        final j = RichMime.parse(f.content);
+        final pl = j == null ? null : Place.fromWire(j, author: peer.id, authorName: peer.nickname, time: time);
+        if (pl == null) return;
+        final key = _placeKey(peer.id, pl.id);
+        if (pl.deleted) {
+          if (places.remove(key) != null) _placesChanged();
+        } else {
+          places[key] = pl;
+          _placesChanged();
+        }
+      case RichMime.sos:
+        final j = RichMime.parse(f.content);
+        final a = j == null ? null : SosAlert.fromWire(j, from: peer.id, name: peer.nickname, time: time);
+        if (a == null) return;
+        _keepAlertPacket(a.id, p);
+        final known = alerts[a.id];
+        if (known != null && known.from != peer.id) return; // Someone else's id.
+        if (known != null) {
+          if (known.cancelled && !a.cancelled) return;
+          known
+            ..cancelled = a.cancelled
+            ..latitude = a.latitude ?? known.latitude
+            ..longitude = a.longitude ?? known.longitude
+            ..accuracy = a.accuracy ?? known.accuracy
+            ..battery = a.battery ?? known.battery
+            ..name = peer.nickname
+            ..viaInternet = false;
+          if (known.cancelled) _alertPackets.remove(a.id);
+          _alertsChanged();
+          _alertCtrl.add(known);
+        } else {
+          a.hops = hops;
+          alerts[a.id] = a;
+          _alertsChanged();
+          _alertCtrl.add(a);
+        }
+      case RichMime.contact:
+        final card = ContactCard.fromJson(RichMime.parse(f.content));
+        if (card == null) return;
+        _addPublic(peer, p, contact: card);
+      case RichMime.photo:
+        if (f.name == RichMime.sosPhotoName && f.id != null) {
+          await _onAlertMedia(peer, f, p, photo: true);
+          return;
+        }
+        final m = _publicMessage(peer, p, text: f.text ?? '', photo: PhotoNote(size: f.content.length));
+        await audio.put(m.id, f.content);
+        _addAndTell(m);
+      default:
+        if (!f.mime.startsWith('audio/')) return; // A kind from a later version.
+        if (f.name.startsWith(RichMime.sosVoicePrefix) && f.id != null) {
+          await _onAlertMedia(peer, f, p, photo: false);
+          return;
+        }
+        final m = _publicMessage(peer, p, voice: VoiceNote(mime: f.mime, durationMs: f.durationMs, size: f.content.length));
+        await audio.put(m.id, f.content);
+        _addAndTell(m);
+    }
+  }
+
+  void _keepAlertPacket(String id, MeshPacket p) {
+    final who = p.senderHex;
+    final hello = _lastAnnounces[who];
+    if (hello != null) _authorAnnounces[who] = hello;
+    // One hop less: the phones it is handed to know it came by a relay.
+    final bytes = p.copyWith(ttl: maxTtl - 1).encode(padding: false);
+    if (bytes == null) return;
+    final list = _alertPackets.putIfAbsent(id, () => []);
+    if (!list.any((b) => listEquals(b, bytes))) list.add(bytes);
+  }
+
+  Future<void> _onAlertMedia(MeshPeer peer, FilePacket f, MeshPacket p, {required bool photo}) async {
+    final id = f.id!;
+    final a = alerts[id];
+    if (a != null && a.from != peer.id) return;
+    _keepAlertPacket(id, p);
+    await audio.put(photo ? SosAlert.photoKey(id) : SosAlert.voiceKey(id), f.content);
+    final alert = a ??
+        (alerts[id] = SosAlert(
+          id: id,
+          from: peer.id,
+          name: peer.nickname,
+          time: DateTime.fromMillisecondsSinceEpoch(p.timestamp),
+          hops: maxTtl - p.ttl,
+        ));
+    if (photo) {
+      alert.hasPhoto = true;
+    } else {
+      alert
+        ..hasVoice = true
+        ..voiceMs = f.durationMs
+        ..voiceMime = f.mime;
+    }
+    _alertsChanged();
+    if (!alert.cancelled) _alertCtrl.add(alert);
+  }
+
+  PhoneMessage _publicMessage(MeshPeer peer, MeshPacket p, {String text = '', VoiceNote? voice, PhotoNote? photo, ContactCard? contact}) =>
+      PhoneMessage(
+        id: _key(p),
+        from: p.senderHex,
+        nickname: peer.nickname,
+        text: text,
+        time: DateTime.fromMillisecondsSinceEpoch(p.timestamp),
+        mine: false,
+        hops: maxTtl - p.ttl,
+        voice: voice,
+        photo: photo,
+        contact: contact,
+      );
+
+  void _addPublic(MeshPeer peer, MeshPacket p, {String text = '', ContactCard? contact}) =>
+      _addAndTell(_publicMessage(peer, p, text: text, contact: contact));
+
+  void _addAndTell(PhoneMessage m) {
+    if (messages.any((x) => x.id == m.id)) return;
+    _add(m);
+    _messageCtrl.add(m);
   }
 
   /// Sends [text] to every phone in reach (and further through relays).
@@ -531,6 +1018,14 @@ class PhoneMesh extends ChangeNotifier {
       if (sound == null) return;
       data = FilePacket(name: _voiceName(m.voice!.mime), mime: m.voice!.mime, content: sound, durationMs: m.voice!.durationMs, id: m.id)
           .encode();
+      type = NoisePayloadType.fileTransfer;
+    } else if (m.photo != null) {
+      final jpeg = await audio.get(m.id);
+      if (jpeg == null) return;
+      data = FilePacket(name: 'photo.jpg', mime: RichMime.photo, content: jpeg, id: m.id, text: m.text).encode();
+      type = NoisePayloadType.fileTransfer;
+    } else if (m.contact != null) {
+      data = FilePacket(name: 'contact.json', mime: RichMime.contact, content: RichMime.json(m.contact!.toJson()), id: m.id).encode();
       type = NoisePayloadType.fileTransfer;
     } else {
       data = PrivateMessageTlv(m.id, m.text).encode();
@@ -722,8 +1217,18 @@ class PhoneMesh extends ChangeNotifier {
         await _receivePrivate(from, pm.id, p, text: pm.text);
       case NoisePayloadType.fileTransfer:
         final f = FilePacket.decode(data);
-        if (f == null || f.id == null || !f.mime.startsWith('audio/')) return;
-        await _receivePrivate(from, f.id!, p, voice: f);
+        if (f == null || f.id == null) return;
+        if (f.mime == RichMime.reaction) {
+          final j = RichMime.parse(f.content);
+          if (j != null) _applyReaction(from, j, peer: from);
+        } else if (f.mime == RichMime.photo) {
+          await _receivePrivate(from, f.id!, p, text: f.text ?? '', photo: f);
+        } else if (f.mime == RichMime.contact) {
+          final card = ContactCard.fromJson(RichMime.parse(f.content));
+          if (card != null) await _receivePrivate(from, f.id!, p, contact: card);
+        } else if (f.mime.startsWith('audio/')) {
+          await _receivePrivate(from, f.id!, p, voice: f);
+        }
       case NoisePayloadType.delivered:
         _setStatus(from, utf8.decode(data, allowMalformed: true), PrivateStatus.delivered);
       case NoisePayloadType.readReceipt:
@@ -731,10 +1236,12 @@ class PhoneMesh extends ChangeNotifier {
     }
   }
 
-  Future<void> _receivePrivate(String from, String id, MeshPacket p, {String text = '', FilePacket? voice}) async {
+  Future<void> _receivePrivate(String from, String id, MeshPacket p,
+      {String text = '', FilePacket? voice, FilePacket? photo, ContactCard? contact}) async {
     if (!messages.any((m) => m.id == id && m.peer == from)) {
       final name = peers[from]?.nickname ?? from.substring(0, 8);
       if (voice != null) await audio.put(id, voice.content);
+      if (photo != null) await audio.put(id, photo.content);
       final m = PhoneMessage(
         id: id,
         from: from,
@@ -747,6 +1254,8 @@ class PhoneMesh extends ChangeNotifier {
         peerName: name,
         status: PrivateStatus.delivered,
         voice: voice == null ? null : VoiceNote(mime: voice.mime, durationMs: voice.durationMs, size: voice.content.length),
+        photo: photo == null ? null : PhotoNote(size: photo.content.length),
+        contact: contact,
       );
       _add(m);
       _messageCtrl.add(m);
@@ -886,6 +1395,14 @@ class PhoneMesh extends ChangeNotifier {
           ..direct = direct || (!away && peer.direct && DateTime.now().difference(peer.lastSeen) < const Duration(minutes: 1))
           ..lastSeen = DateTime.now();
         if (direct) peer.via = _kind(link);
+        final hello = p.copyWith(ttl: maxTtl - 1).encode(padding: false);
+        if (hello != null) {
+          _lastAnnounces[p.senderHex] = hello;
+          while (_lastAnnounces.length > 300) {
+            _lastAnnounces.remove(_lastAnnounces.keys.first);
+          }
+          if (_authorAnnounces.containsKey(p.senderHex)) _authorAnnounces[p.senderHex] = hello;
+        }
         if (changed) _peersChanged();
         if (away) {
           // Back in reach: what waited for it can go now (an earlier
@@ -912,23 +1429,11 @@ class PhoneMesh extends ChangeNotifier {
           peer.position = PeerPosition.decode(p.payload, DateTime.fromMillisecondsSinceEpoch(p.timestamp));
           notifyListeners();
         } else if (p.isBroadcast) {
-          final file = p.type == PacketType.fileTransfer ? FilePacket.decode(p.payload) : null;
-          if (p.type == PacketType.fileTransfer && (file == null || !file.mime.startsWith('audio/'))) {
-            // Not a voice message: relayed, not shown.
+          if (p.type == PacketType.fileTransfer) {
+            final file = FilePacket.decode(p.payload);
+            if (file != null) await _onPublicFile(peer, file, p);
           } else {
-            final m = PhoneMessage(
-              id: _key(p),
-              from: p.senderHex,
-              nickname: peer.nickname,
-              text: file == null ? utf8.decode(p.payload, allowMalformed: true) : '',
-              time: DateTime.fromMillisecondsSinceEpoch(p.timestamp),
-              mine: false,
-              hops: maxTtl - p.ttl,
-              voice: file == null ? null : VoiceNote(mime: file.mime, durationMs: file.durationMs, size: file.content.length),
-            );
-            if (file != null) await audio.put(m.id, file.content);
-            _add(m);
-            _messageCtrl.add(m);
+            _addPublic(peer, p, text: utf8.decode(p.payload, allowMalformed: true));
           }
         }
       case PacketType.leave:
@@ -1030,6 +1535,7 @@ class PhoneMesh extends ChangeNotifier {
     unawaited(_inSub?.cancel());
     unawaited(_linkSub?.cancel());
     unawaited(_messageCtrl.close());
+    unawaited(_alertCtrl.close());
     super.dispose();
   }
 }

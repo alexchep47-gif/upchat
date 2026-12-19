@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import 'app/notifications.dart';
+import 'app/sos.dart';
 import 'app/storage.dart';
 import 'app/theme_mode.dart';
 import 'app/update_service.dart';
@@ -14,6 +15,7 @@ import 'phone_mesh/phone_mesh_controller.dart';
 import 'phone_mesh/twin/twin_transport.dart';
 import 'platform/background.dart';
 import 'platform/permissions.dart';
+import 'ui/design/wallpapers.dart';
 import 'ui/home_shell.dart';
 import 'ui/theme.dart';
 import 'ui/update_row.dart';
@@ -41,8 +43,13 @@ Future<void> main() async {
     ways: twinTransport == null ? null : (_) => [('web', twinTransport)],
   );
   BackgroundKeeper.instance = BackgroundKeeper(phones, store: LocalStore.instance)..start();
+  final sos = SosController.instance = SosController(phones: phones, store: LocalStore.instance);
+  await loadWallpaper();
   runApp(UpChatApp(phones: phones, notifier: notifier));
   await phones.load();
+  unawaited(sos.refreshLock());
+  // Alerts of UpChat users out of reach, by Internet (not on the trial page).
+  if (twinTransport == null) sos.startListening();
   // Back on at launch if it was on, without any permission prompt.
   if (phones.enabled && (twinTransport != null || !phones.useBluetooth || await Permissions.phonesAlreadyGranted())) {
     unawaited(phones.start());

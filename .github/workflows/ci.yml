@@ -31,8 +31,10 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - name: Analyse statique
         run: dart analyze --fatal-infos lib test integration_test
-      - name: Mesh, chiffrement, vocaux, Wi-Fi (vrais sockets) + UI
+      - name: Mesh, chiffrement, vocaux, photos, SOS, Wi-Fi (vrais sockets) + UI
         run: flutter test
+      - name: SOS par Internet sur le vrai ntfy.sh (alerte, photo, enregistrement)
+        run: UPCHAT_NTFY_TOPIC="upchat-ci-$(openssl rand -hex 8)" flutter test test/host/ntfy_live_test.dart
       - name: Pas de secret dans le dépôt
         run: |
           if git ls-files | grep -Ei '\.(jks|keystore)$|google-services\.json|key\.properties'; then

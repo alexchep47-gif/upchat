@@ -96,6 +96,27 @@ class Permissions {
     return s.isGranted;
   }
 
+  /// What the SOS uses: camera (one photo), micro (10 s), position, SMS
+  /// (when nobody is in reach). Asked together, with Android's own dialogs
+  /// (no explanation first: it may be an emergency). Returns what is
+  /// granted.
+  static Future<Set<String>> sos() async {
+    if (kIsWeb) return const {};
+    final want = {
+      'camera': Permission.camera,
+      'micro': Permission.microphone,
+      'position': Permission.locationWhenInUse,
+      'sms': Permission.sms,
+    };
+    final missing = [for (final p in want.values) if (!await p.isGranted) p];
+    if (missing.isNotEmpty) {
+      try {
+        await missing.request();
+      } catch (_) {}
+    }
+    return {for (final e in want.entries) if (await e.value.isGranted) e.key};
+  }
+
   static const _platform = MethodChannel('upchat/platform');
   static int? _sdk;
 
